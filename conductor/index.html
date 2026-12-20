@@ -450,20 +450,40 @@ const Core = (() => {
     }
   }
 
+  // Small helpers for turning directions in 3D: quaternions are [w, x, y, z].
+  const norm = v => { const l = Math.hypot(...v) || 1; return v.map(x => x / l); };
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const qMul = (a, b) => [a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3], a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2], a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1], a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0]];
+  const qNorm = q => { const l = Math.hypot(...q) || 1; return q.map(x => x / l); };
+  const qRot = (q, v) => { const r = qMul(qMul(q, [0, ...v]), [q[0], -q[1], -q[2], -q[3]]); return [r[1], r[2], r[3]]; };
+  const qFromTo = (a, b) => { const c = cross(a, b), d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; if (d < -0.9999) return [0, 1, 0, 0]; return qNorm([1 + d, ...c]); };
   // Beats from a phone held like a baton. The motion sensor's jolts are added up into the phone's speed,
   // and each beat is where the phone slows and changes direction (the corners of the pattern), as with the camera.
   // Gravity tells which way is up, so the direction of each stroke can number the beats.
   class SensorBeats {
     constructor(o = {}) { this.leak = o.leak ?? 1.5; this.dip = o.dip ?? 0.55; this.turnCos = Math.cos((o.turnDeg ?? 55) * Math.PI / 180); this.vmin = o.vmin ?? 0.12; this.minInterval = o.minInterval ?? 0.18; this.tau = o.tau ?? 0.015; this.lag = o.lag ?? 0.035; this.reset(); }
-    reset() { this.t = null; this.g = null; this.a = [0, 0, 0]; this.v = [0, 0, 0]; this.peak = 0; this.dir = null; this.min = Infinity; this.minT = 0; this.last = -1e9; this.cov = [1e-4, 0, 0, 1e-4, 0, 1e-4]; this.axis = null; }
-    push(t, acc, inc) {
+    reset() { this.q = null; this.world = false; this.speed = 0; this.t = null; this.g = null; this.a = [0, 0, 0]; this.v = [0, 0, 0]; this.peak = 0; this.dir = null; this.min = Infinity; this.minT = 0; this.last = -1e9; this.cov = [1e-4, 0, 0, 1e-4, 0, 1e-4]; this.axis = null; }
+    push(t, acc, inc, rr) {
       const dt = this.t === null ? 0.016 : Math.min(0.1, Math.max(0.001, t - this.t)); this.t = t;
       if (inc) { if (!this.g) this.g = [...inc]; const k = 1 - Math.exp(-dt / 2); for (let i = 0; i < 3; i++) this.g[i] += k * (inc[i] - this.g[i]); }
-      const lin = acc || (inc && this.g ? inc.map((v, i) => v - this.g[i]) : null);
+      let lin = acc || (inc && this.g ? inc.map((v, i) => v - this.g[i]) : null);
       if (!lin) return null;
+      // The phone turns in the hand as it beats. With the gyroscope, keep track of which way the phone faces
+      // and turn every jolt into fixed room directions before adding them up; gravity keeps "up" from drifting.
+      if (rr && rr.alpha !== null && rr.alpha !== undefined) {
+        const gd = acc && inc ? inc.map((v, i) => v - acc[i]) : this.g;
+        if (!this.q && gd) this.q = qFromTo(norm(gd), [0, 0, 1]);
+        if (this.q) {
+          const w = [rr.beta, rr.gamma, rr.alpha].map(x => x * Math.PI / 180), a = Math.hypot(...w) * dt;
+          if (a > 1e-9) { const sn = Math.sin(a / 2) / (a / dt); this.q = qNorm(qMul(this.q, [Math.cos(a / 2), w[0] * sn, w[1] * sn, w[2] * sn])); }
+          if (gd) { const up = qRot(this.q, norm(gd)), e = cross(up, [0, 0, 1]), el = Math.hypot(...e); // nudge toward true up
+            if (el > 1e-6) { const ang = Math.min(Math.asin(Math.min(1, el)), 2.5 * dt), sn = Math.sin(ang / 2) / el; this.q = qNorm(qMul([Math.cos(ang / 2), e[0] * sn, e[1] * sn, e[2] * sn], this.q)); } }
+          lin = qRot(this.q, lin); this.world = true;
+        }
+      }
       const ka = 1 - Math.exp(-dt / this.tau), keep = Math.exp(-dt / this.leak);
       for (let i = 0; i < 3; i++) { this.a[i] += ka * (lin[i] - this.a[i]); this.v[i] = (this.v[i] + this.a[i] * dt) * keep; }
-      const sp = Math.hypot(...this.v);
+      const sp = Math.hypot(...this.v); this.speed = sp;
       let beat = null;
       if (sp > this.vmin) {
         const u = this.v.map(x => x / sp);
@@ -481,7 +501,7 @@ const Core = (() => {
     }
     // The stroke that led into the beat, as seen from the front: side to side, and up/down (y grows downward, as on screen).
     stroke(t, s) {
-      const gl = this.g ? Math.hypot(...this.g) || 1 : 1, up = this.g ? this.g.map(x => x / gl) : [0, 1, 0];
+      const gl = this.g ? Math.hypot(...this.g) || 1 : 1, up = this.world ? [0, 0, 1] : this.g ? this.g.map(x => x / gl) : [0, 1, 0];
       const vert = s[0] * up[0] + s[1] * up[1] + s[2] * up[2], hz = s.map((x, i) => x - vert * up[i]);
       const c = this.cov, d = 0.85;
       c[0] = c[0] * d + hz[0] * hz[0]; c[1] = c[1] * d + hz[0] * hz[1]; c[2] = c[2] * d + hz[0] * hz[2]; c[3] = c[3] * d + hz[1] * hz[1]; c[4] = c[4] * d + hz[1] * hz[2]; c[5] = c[5] * d + hz[2] * hz[2];
@@ -855,6 +875,14 @@ function draw(t) {
     ctx.fillStyle = "rgba(255,255,255,.35)"; ctx.beginPath(); ctx.arc(tr.x * W, tr.y * H, W / 130, 0, 7); ctx.fill();
   }
   drawPattern(W, H, t);
+  if (mode === "sensor") { // what the motion sensor is picking up
+    const fs = Math.round(Math.max(13, W / 40)), x = W * 0.04, y = H * 0.62;
+    ctx.fillStyle = "rgba(255,255,255,.85)"; ctx.font = `${fs}px Inter, sans-serif`;
+    const si = sensorInfo;
+    const lines = si ? [`Motion readings: ${si.rate} a second${si.gyro ? ", with gyroscope" : ", no gyroscope"}`, `Beats found: ${sensorBeatCount}`] : ["Waiting for motion readings…"];
+    lines.forEach((l, i) => ctx.fillText(l, x, y + i * fs * 1.5));
+    if (si) { const bw = W * 0.4, sp = Math.min(1, si.speed / 1.5); ctx.fillStyle = "rgba(255,255,255,.2)"; ctx.fillRect(x, y + fs * 2.2, bw, fs * 0.6); ctx.fillStyle = "#00b8a9"; ctx.fillRect(x, y + fs * 2.2, bw * sp, fs * 0.6); ctx.fillStyle = "rgba(255,255,255,.85)"; ctx.fillText("Phone speed", x + bw + 10, y + fs * 2.75); }
+  }
   const last = trail[trail.length - 1];
   if (last) { ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(last.x * W, last.y * H, W / 70, 0, 7); ctx.fill(); }
   while (flashes.length && t - flashes[0].t > 0.5) flashes.shift();
@@ -975,7 +1003,8 @@ function camLoop() {
 }
 
 // ----- conducting with the phone itself, through its motion sensor -----
-const sensor = new Core.SensorBeats(), sensorStrokes = [];
+const sensor = new Core.SensorBeats(), sensorStrokes = [], sensorLog = [];
+let sensorInfo = null, sensorBeatCount = 0;
 let motionSeen = 0;
 function onMotion(e) {
   if (mode !== "sensor") return;
@@ -983,8 +1012,12 @@ function onMotion(e) {
   const acc = A && A.x !== null ? [A.x, A.y, A.z] : null, inc = G && G.x !== null ? [G.x, G.y, G.z] : null;
   if (!acc && !inc) return;
   motionSeen++;
-  const t = now(), b = sensor.push(t, acc, inc);
+  const R = e.rotationRate, rr = R && R.alpha !== null && R.alpha !== undefined ? { alpha: R.alpha, beta: R.beta, gamma: R.gamma } : null;
+  const t = now(), b = sensor.push(t, acc, inc, rr);
+  sensorLog.push(t); while (sensorLog.length && t - sensorLog[0] > 1) sensorLog.shift();
+  sensorInfo = { rate: sensorLog.length, speed: sensor.speed, gyro: !!rr, acc: !!acc };
   if (!b) return;
+  sensorBeatCount++;
   const M = grid.meter || 4;
   if (cands.style !== "pattern" && b.dy <= 0) return; // one bounce per beat: only the downstrokes count
   let num = null;
@@ -1004,7 +1037,7 @@ $("startSensor").onclick = async () => {
     try { answer = await DeviceMotionEvent.requestPermission(); } catch (e) {}
     if (answer !== "granted") { status(window.self !== window.top ? "The motion sensor can't be used inside the Claude viewer. Open the page on its web address instead." : "Motion access was turned down. Close and reopen the page in Safari to be asked again.", true); return; }
   }
-  sensor.reset(); sensorStrokes.length = 0; motionSeen = 0;
+  sensor.reset(); sensorStrokes.length = 0; motionSeen = 0; sensorBeatCount = 0; sensorInfo = null;
   window.addEventListener("devicemotion", onMotion);
   stage.style.aspectRatio = "";
   $("hint").hidden = false;
