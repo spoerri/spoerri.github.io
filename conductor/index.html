@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Conduct the music</title>
-<meta name="claude:search" content="A browser app for conducting a piece of music with your hand. The camera follows your hand, each bounce of a conducting stroke counts as a beat, and the recording speeds up or slows down to match your tempo while keeping its pitch. Shows the live tempo, the beats you make and your hand's path over the video, with a finger or mouse mode as well. Like a virtual baton or conductor simulator.">
+<meta name="claude:search" content="A browser app for conducting a piece of music with your hand. The camera follows your hand, each bounce of a conducting stroke counts as a beat, and the recording leans faster or slower so its own beats land on your bounces, keeping its pitch. Shows the live tempo, your beats beside the music's beats and your hand's path over the video, with a finger or mouse mode as well. Like a virtual baton or conductor simulator.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;650&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
@@ -33,10 +33,11 @@ main{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:20px;
 #bpm small{font-size:.32em;font-weight:500;margin-left:6px}
 #rate{font-size:15px;color:#d9ccd0}
 #mstate{position:absolute;right:14px;top:14px;color:#fff;background:#0009;border-radius:99px;padding:4px 12px;font-size:14px;pointer-events:none}
-#strip{margin-top:12px;height:44px;position:relative;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
-#strip i{position:absolute;top:8px;bottom:8px;width:4px;margin-left:-2px;border-radius:2px;background:var(--beat)}
-#strip span{position:absolute;right:10px;top:11px;font-size:14px;color:var(--soft)}
-#strip em{position:absolute;left:10px;top:11px;font-size:14px;color:var(--soft);font-style:normal}
+#strip{margin-top:12px;height:52px;position:relative;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+#strip i{position:absolute;top:50%;bottom:6px;width:4px;margin-left:-2px;border-radius:2px;background:var(--beat)}
+#strip i.m{top:6px;bottom:50%;background:var(--curtain)}
+#strip span{position:absolute;right:10px;top:15px;font-size:14px;color:var(--soft)}
+#strip em{position:absolute;left:10px;top:15px;font-size:14px;color:var(--soft);font-style:normal}
 aside{display:flex;flex-direction:column;gap:16px}
 section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
 h2{font-size:20px;margin-bottom:10px}
@@ -48,6 +49,7 @@ button:focus-visible,.file:focus-within,input:focus-visible{outline:3px solid va
 button[hidden]{display:none}
 .file input{position:absolute;opacity:0;width:1px;height:1px}
 input[type=number]{font:16px Inter,sans-serif;width:6.5em;min-height:44px;padding:0 10px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--ink)}
+input[type=range]{width:11em;height:44px;accent-color:var(--curtain)}
 input[type=radio],input[type=checkbox]{width:20px;height:20px;accent-color:var(--curtain)}
 .note{font-size:14px;color:var(--soft);margin:8px 0 0}
 #status{min-height:1.5em;margin:12px 0 0;font-weight:500}
@@ -60,7 +62,7 @@ footer{padding:0 16px 28px;color:var(--soft);font-size:14px}
 <body>
 <header><div>
 <h1>Conduct the music</h1>
-<p>Beat time with your hand in front of the camera. The recording follows your tempo, faster or slower, without changing pitch.</p>
+<p>Beat time with your hand in front of the camera. The recording puts its beats on your bounces, faster or slower, without changing pitch.</p>
 </div></header>
 
 <main>
@@ -72,7 +74,7 @@ footer{padding:0 16px 28px;color:var(--soft);font-size:14px}
     <div id="readout"><div id="bpm">--<small>BPM</small></div><div id="rate">Recording at 1.00×</div></div>
     <div id="mstate">Music waiting</div>
   </div>
-  <div id="strip" aria-hidden="true"><em>Your beats</em><span id="lastint"></span></div>
+  <div id="strip" aria-hidden="true"><em>Music above, your beats below</em><span id="lastint"></span></div>
   <p id="status" role="status" aria-live="polite"></p>
 </div>
 
@@ -88,7 +90,12 @@ footer{padding:0 16px 28px;color:var(--soft);font-size:14px}
       <button id="rewind">Back to the start</button>
       <label><input type="checkbox" id="pauseOnStop" checked> Pause when I stop</label>
     </div>
-    <p class="note">The music starts on your second beat. Video stays on this device: hand tracking runs in this browser, and no picture or sound is sent anywhere. The tracking code and model download once from public CDNs.</p>
+    <div class="row">
+      <label for="lead">Music timing</label>
+      <input type="range" id="lead" min="-200" max="200" step="10" value="0">
+      <span id="leadOut" class="note" style="margin:0">as detected</span>
+    </div>
+    <p class="note">The music comes in on your third bounce, with its beat on your bounce, then follows your timing beat by beat. If it sounds a little late on your device, slide Music timing toward earlier. Video stays on this device: hand tracking runs in this browser, and no picture or sound is sent anywhere. The tracking code and model download once from public CDNs.</p>
   </section>
 
   <section>
@@ -119,7 +126,7 @@ footer{padding:0 16px 28px;color:var(--soft);font-size:14px}
     <ol>
       <li>Keep one hand in view, palm toward the camera.</li>
       <li>Move it down and bounce back up, once per beat. Bigger strokes are easier to read.</li>
-      <li>Speed up or slow down and the music follows over the next beat or two.</li>
+      <li>Speed up, slow down or push a beat early, and the music leans to land on your next bounce, like a player following a conductor.</li>
       <li>Hold still for a few seconds and the music pauses. Start beating to bring it back.</li>
     </ol>
   </section>
@@ -205,23 +212,28 @@ const Core = (() => {
     }
   }
 
-  // Guesses a recording's beats per minute from its sound.
-  function estimateBPM(data, sr, o = {}) {
-    const n = Math.min(data.length, Math.floor(sr * (o.maxSec ?? 120)));
-    const fps = 100, hop = Math.max(1, Math.round(sr / fps)), win = hop * 2;
-    const env = [];
-    let prevE = null, px = 0;
+  // Onset strength of a recording, about 100 frames a second: how much new sound starts in each frame.
+  function onsetEnvelope(data, sr, o = {}) {
+    const n = Math.min(data.length, Math.floor(sr * (o.maxSec ?? 1200)));
+    const hop = Math.max(1, Math.round(sr / 100)), fps = sr / hop, win = hop * 2;
+    const m = Math.max(0, Math.floor((n - win) / hop) + 1), env = new Float32Array(m);
+    let prevE = null, px = 0, cur = 0;
     const pre = new Float32Array(n);
     for (let i = 0; i < n; i++) { pre[i] = data[i] - 0.97 * px; px = data[i]; }
-    for (let i = 0; i + win <= n; i += hop) {
+    for (let k = 0, i = 0; k < m; k++, i += hop) {
       let s = 0; for (let j = i; j < i + win; j++) s += pre[j] * pre[j];
       const e = Math.log(1e-10 + s / win);
-      env.push(prevE === null ? 0 : Math.max(0, e - prevE)); prevE = e;
+      env[k] = prevE === null ? 0 : Math.max(0, e - prevE); prevE = e;
     }
-    const m = env.length; if (m < fps * 4) return null;
-    const w = 25, on = new Float32Array(m);
-    let acc = 0; const pref = [0]; for (let i = 0; i < m; i++) { acc += env[i]; pref.push(acc); }
+    const w = 25, on = new Float32Array(m), pref = new Float64Array(m + 1);
+    for (let i = 0; i < m; i++) pref[i + 1] = pref[i] + env[i];
     for (let i = 0; i < m; i++) { const a = Math.max(0, i - w), b = Math.min(m, i + w + 1); on[i] = Math.max(0, env[i] - (pref[b] - pref[a]) / (b - a)); }
+    return { on, fps };
+  }
+  // Most likely beats per minute, from the first two minutes of onsets.
+  function tempoFromEnv({ on: full, fps }) {
+    const on = full.subarray(0, Math.min(full.length, fps * 120)), m = on.length;
+    if (m < fps * 4) return null;
     const minL = Math.floor(fps * 60 / 220), maxL = Math.ceil(fps * 60 / 45);
     const ac = new Float32Array(maxL * 2 + 2);
     for (let L = minL; L < ac.length; L++) { let s = 0; for (let i = L; i < m; i++) s += on[i] * on[i - L]; ac[L] = s / (m - L); }
@@ -236,6 +248,72 @@ const Core = (() => {
     let L = bestL;
     if (bestL > minL && bestL < maxL) { const a = score[bestL - 1], b = score[bestL], c = score[bestL + 1], d = a - 2 * b + c; if (d < 0) L = bestL + 0.5 * (a - c) / d; }
     return { bpm: 60 * fps / L, confidence: best / (total / (maxL - minL + 1)) };
+  }
+  function estimateBPM(data, sr) { return tempoFromEnv(onsetEnvelope(data, sr, { maxSec: 120 })); }
+
+  // Places every beat in the recording (dynamic programming, after Ellis 2007), allowing the tempo to drift.
+  function trackBeats({ on, fps }, bpm, o = {}) {
+    const n = on.length, tau = fps * 60 / bpm, tight = o.tightness ?? 100;
+    if (n < tau * 4) return [];
+    let ss = 0; for (let i = 0; i < n; i++) ss += on[i] * on[i];
+    const sd = Math.sqrt(ss / n) || 1, loc = new Float32Array(n);
+    for (let i = 0; i < n; i++) loc[i] = (0.25 * (on[i - 1] || 0) + 0.5 * on[i] + 0.25 * (on[i + 1] || 0)) / sd;
+    const C = new Float32Array(n), back = new Int32Array(n).fill(-1);
+    const lo = Math.max(1, Math.round(tau / 2)), hi = Math.round(tau * 2);
+    for (let i = 0; i < n; i++) {
+      let best = -Infinity, bp = -1;
+      for (let p = Math.max(0, i - hi); p <= i - lo; p++) { const v = C[p] - tight * Math.log((i - p) / tau) ** 2; if (v > best) { best = v; bp = p; } }
+      if (bp >= 0 && best > 0) { C[i] = loc[i] + best; back[i] = bp; } else C[i] = loc[i];
+    }
+    let end = n - 1, bestC = -Infinity;
+    for (let i = Math.max(0, n - Math.ceil(tau)); i < n; i++) if (C[i] > bestC) { bestC = C[i]; end = i; }
+    const frames = []; for (let i = end; i >= 0; i = back[i]) frames.push(i);
+    frames.reverse();
+    const str = frames.map(f => loc[f]), sorted = [...str].sort((a, b) => a - b), thr = 0.3 * (sorted[sorted.length >> 1] || 0);
+    let a = 0, b = frames.length - 1;
+    while (a < b && str[a] < thr) a++;
+    while (b > a && str[b] < thr) b--;
+    return frames.slice(a, b + 1).map(f => (f + 2) / fps); // a frame's onset sits at its end
+  }
+
+  // Maps a playback position to a beat count and back.
+  function makeGrid(beats, o = {}) {
+    const n = beats.length, fP = beats[1] - beats[0], lP = beats[n - 1] - beats[n - 2];
+    const find = pos => { let lo = 0, hi = n - 1; while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (beats[mid] <= pos) lo = mid; else hi = mid; } return lo; };
+    const beatAt = i => i < 0 ? beats[0] + i * fP : i >= n ? beats[n - 1] + (i - n + 1) * lP : beats[i];
+    return {
+      beats, loop: !!o.loop, duration: o.duration ?? beats[n - 1] + lP,
+      beatAt,
+      phaseOf(pos) { if (pos < beats[0]) return (pos - beats[0]) / fP; if (pos >= beats[n - 1]) return n - 1 + (pos - beats[n - 1]) / lP; const j = find(pos); return j + (pos - beats[j]) / (beats[j + 1] - beats[j]); },
+      periodAt(pos) { if (pos < beats[0]) return fP; if (pos >= beats[n - 1]) return lP; const j = find(pos); return beats[j + 1] - beats[j]; },
+    };
+  }
+  function regularGrid(bpm, duration, loop) {
+    const P = 60 / bpm, beats = []; for (let t = 0; t < duration - 1e-6; t += P) beats.push(t);
+    return makeGrid(beats, { loop, duration });
+  }
+
+  // Keeps the music's beats on the conductor's beats, the way a player follows a baton:
+  // it predicts where the next beat falls and leans the speed so the music arrives there.
+  class Follower {
+    constructor(o = {}) { this.gain = o.gain ?? 1.6; this.minC = o.minC ?? 0.6; this.maxC = o.maxC ?? 1.55; this.wait = o.wait ?? 1.15; this.reset(); }
+    reset() { this.lastBeat = null; this.P = null; }
+    beat(t, bpm) { this.lastBeat = t; this.P = 60 / bpm; }
+    ready() { return this.lastBeat !== null; }
+    conductorPhase(now) { return Math.min((now - this.lastBeat) / this.P, this.wait); }
+    error(now, grid, pos) { const e = grid.phaseOf(pos) - this.conductorPhase(now); return e - Math.round(e); }
+    rate(now, grid, pos) {
+      const e = this.error(now, grid, pos), c = clamp(1 - this.gain * e, this.minC, this.maxC);
+      return { rate: grid.periodAt(pos) / this.P * c, error: e };
+    }
+    // Where to start playing so the music's next beat lands on the conductor's next beat.
+    // delay > 0 means wait that long, then play from pos.
+    start(now, grid, fromPos = 0) {
+      const ahead = Math.max(0, this.lastBeat + this.P - now);
+      const i = Math.ceil(grid.phaseOf(fromPos) - 1e-6), b = grid.beatAt(i);
+      const r = grid.periodAt(b - 1e-6) / this.P, pos = b - ahead * r;
+      return pos >= fromPos ? { pos, rate: r, delay: 0, beat: i } : { pos: fromPos, rate: r, delay: (fromPos - pos) / r, beat: i };
+    }
   }
 
   // Ode to Joy (Beethoven), arranged here: melody, bass on 1 and 3, chords on 2 and 4.
@@ -290,7 +368,7 @@ const Core = (() => {
     return out.buffer;
   }
   const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
-  return { BeatDetector, TempoTracker, estimateBPM, tuneNotes, renderTune, wavBytes, clamp, median };
+  return { BeatDetector, TempoTracker, estimateBPM, onsetEnvelope, tempoFromEnv, trackBeats, makeGrid, regularGrid, Follower, tuneNotes, renderTune, wavBytes, clamp, median };
 })();
 // CORE END
 if (typeof window === "undefined") { globalThis.Core = Core; } else {
@@ -306,7 +384,7 @@ const au = new Audio();
 au.preload = "auto"; au.preservesPitch = true; au.mozPreservesPitch = true; au.webkitPreservesPitch = true;
 let recBpm = 100, mode = null, stream = null, landmarker = null, running = false;
 let det = new Core.BeatDetector(), tempo = new Core.TempoTracker();
-let targetRate = 1, curRate = 1, lastRateSet = 0, lastBeatAt = -1e9, playing = false, userFile = null;
+let curRate = 1, lastRateSet = 0, lastBeatAt = -1e9, playing = false, userFile = null;
 const beats = [], trail = [], flashes = [];
 
 function status(msg, warn) { $("status").textContent = msg; $("status").classList.toggle("warn", !!warn); }
@@ -314,42 +392,63 @@ function mstate(msg) { $("mstate").textContent = msg; }
 const now = () => performance.now() / 1000;
 
 // ----- music -----
+const TUNE_SECONDS = 38.4; // 16 bars of 4/4 at 100 BPM
+let grid = Core.regularGrid(100, TUNE_SECONDS, true), musicEnv = null, follower = new Core.Follower();
+let lastErr = 0, lastPhase = null;
+const musicBeats = [];
+
 function loadDefault() {
+  userFile = null; musicEnv = null;
   const sr = 22050, wav = Core.wavBytes(Core.renderTune(sr, 100), sr);
   au.src = URL.createObjectURL(new Blob([wav], { type: "audio/wav" }));
   au.loop = true; setRecBpm(100);
   $("tempoNote").textContent = "The tune was written at 100 beats per minute, so conducting at 100 plays it at normal speed.";
   $("fileName").textContent = "MP3, WAV or other audio your browser plays. It stays on this device.";
 }
-function setRecBpm(b) { recBpm = Core.clamp(Math.round(b), 30, 240); $("rbpm").value = recBpm; updateTarget(); }
+// Sets the recording's own tempo and finds its beats at that tempo.
+function setRecBpm(b) {
+  b = Core.clamp(b, 30, 240);
+  if (musicEnv) {
+    const bt = Core.trackBeats(musicEnv, b);
+    if (bt.length >= 4) {
+      grid = Core.makeGrid(bt, { duration: au.duration || bt[bt.length - 1] });
+      const gaps = bt.slice(1).map((x, i) => x - bt[i]); b = 60 / Core.median(gaps);
+    } else grid = Core.regularGrid(b, au.duration || 600, false);
+  } else grid = Core.regularGrid(b, TUNE_SECONDS, true);
+  recBpm = Math.round(b); $("rbpm").value = recBpm;
+}
 $("rbpm").addEventListener("change", e => { const b = +e.target.value; if (b >= 30 && b <= 240) setRecBpm(b); else e.target.value = recBpm; });
 $("half").onclick = () => setRecBpm(recBpm / 2);
 $("dbl").onclick = () => setRecBpm(recBpm * 2);
 $("srcDefault").onchange = () => { stopMusic(); loadDefault(); status("Ode to Joy is ready."); };
 $("file").addEventListener("change", async e => {
   const f = e.target.files[0]; if (!f) return;
-  stopMusic(); userFile = f; $("srcDefault").checked = false;
+  stopMusic(); userFile = f; musicEnv = null; $("srcDefault").checked = false;
   au.src = URL.createObjectURL(f); au.loop = false;
   $("fileName").textContent = "Loaded: " + f.name;
-  $("tempoNote").textContent = "Working out the recording's tempo…";
+  $("tempoNote").textContent = "Finding the beats in the recording…";
   try {
     const AC = window.AudioContext || window.webkitAudioContext, ac = new AC();
     const ab = await f.arrayBuffer();
     const buf = await new Promise((res, rej) => { const p = ac.decodeAudioData(ab, res, rej); if (p && p.then) p.then(res, rej); });
-    const n = Math.min(buf.length, buf.sampleRate * 120), mono = new Float32Array(n);
+    const n = Math.min(buf.length, buf.sampleRate * 1200), mono = new Float32Array(n);
     for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c); for (let i = 0; i < n; i++) mono[i] += d[i] / buf.numberOfChannels; }
     ac.close?.();
     await new Promise(r => setTimeout(r, 30));
-    const est = Core.estimateBPM(mono, buf.sampleRate);
     if (userFile !== f) return;
-    if (est) { setRecBpm(est.bpm); $("tempoNote").textContent = `I estimate this recording at about ${Math.round(est.bpm)} beats per minute. If the music runs at half or double the speed you conduct, press ½× or 2×, or type the right number.`; }
-    else $("tempoNote").textContent = "I couldn't work out this recording's tempo. Type its beats per minute above.";
+    const env = Core.onsetEnvelope(mono, buf.sampleRate), est = Core.tempoFromEnv(env);
+    if (userFile !== f) return;
+    if (est) {
+      musicEnv = env; setRecBpm(est.bpm);
+      $("tempoNote").textContent = `I found ${grid.beats.length} beats, about ${recBpm} per minute, and the music will put them on your bounces. If it moves at half or double the speed you conduct, press ½× or 2×.`;
+    } else { setRecBpm(recBpm); $("tempoNote").textContent = "I couldn't find this recording's beats. Type its beats per minute above."; }
     status("Your recording is ready.");
   } catch (err) {
-    $("tempoNote").textContent = "I couldn't read the sound to estimate its tempo. Type its beats per minute above.";
+    grid = Core.regularGrid(recBpm, au.duration || 600, false);
+    $("tempoNote").textContent = "I couldn't read the sound to find its beats. Type its beats per minute above.";
   }
 });
-au.addEventListener("ended", () => { playing = false; au.currentTime = 0; mstate("Finished"); status("The recording finished. Conduct again to start over."); });
+au.addEventListener("ended", () => { playing = false; au.currentTime = 0; follower.reset(); mstate("Finished"); status("The recording finished. Conduct again to start over."); });
 
 function unlockAudio() { // the first play has to come from a press, so start and pause straight away
   au.muted = true;
@@ -357,47 +456,60 @@ function unlockAudio() { // the first play has to come from a press, so start an
   const done = () => { if (!playing) au.pause(); au.muted = false; };
   if (p && p.then) p.then(done, done); else done();
 }
-function stopMusic() { au.pause(); playing = false; mstate("Music waiting"); }
-function updateTarget() {
-  if (tempo.bpm) {
-    const raw = tempo.bpm / recBpm; targetRate = Core.clamp(raw, MIN_RATE, MAX_RATE);
-    if (raw > MAX_RATE) status("That's more than double the recording's speed, so the music is at its fastest.", true);
-    else if (raw < MIN_RATE) status("That's under half the recording's speed, so the music is at its slowest.", true);
-  }
-}
+function stopMusic() { au.pause(); playing = false; follower.reset(); mstate("Music waiting"); }
+// How much earlier than the detected bounce the music should aim, to make up for camera and speaker delay.
+function lead() { return (mode === "camera" ? 0.06 : 0.02) + (+$("lead").value) / 1000; }
+$("lead").addEventListener("input", () => {
+  const v = +$("lead").value;
+  $("leadOut").textContent = v === 0 ? "as detected" : `${Math.abs(v)} ms ${v > 0 ? "earlier" : "later"}`;
+});
 
 // ----- beats -----
 function onBeat(b, x, y) {
   const r = tempo.push(b.t);
-  lastBeatAt = now(); beats.push(lastBeatAt); flashes.push({ x, y, t: lastBeatAt });
-  if (r.bpm) {
-    updateTarget();
-    if (!playing && r.accepted) {
-      curRate = targetRate; au.playbackRate = curRate;
-      const p = au.play(); playing = true; mstate("Playing");
+  lastBeatAt = now(); beats.push(b.t); flashes.push({ x, y, t: lastBeatAt });
+  if (!r.accepted) return;
+  follower.beat(b.t, r.bpm);
+  if (!playing) { // come in so the music's next beat lands on the next bounce
+    const st = follower.start(now() + lead(), grid, au.currentTime || 0);
+    curRate = Core.clamp(st.rate, MIN_RATE, MAX_RATE);
+    try { au.currentTime = st.pos; } catch (e) {}
+    au.playbackRate = curRate; playing = true; lastPhase = null; mstate("Playing"); status("");
+    const go = () => {
+      if (!playing) return;
+      const p = au.play();
       if (p && p.catch) p.catch(() => { playing = false; status("The browser blocked playback. Press Start again to allow sound.", true); });
-      status("");
-    }
+    };
+    if (st.delay > 0.01) setTimeout(go, st.delay * 1000); else go();
   }
 }
 function tick() {
   const t = now();
-  if (playing) {
-    curRate += (targetRate - curRate) * Math.min(1, 0.12);
-    if (Math.abs(au.playbackRate - curRate) > 0.004 && t - lastRateSet > 0.12) { au.playbackRate = curRate; lastRateSet = t; }
+  if (playing && follower.ready()) {
+    const pos = au.currentTime, f = follower.rate(t + lead(), grid, pos);
+    lastErr = f.error;
+    const want = Core.clamp(f.rate, MIN_RATE, MAX_RATE);
+    if (Math.abs(au.playbackRate - want) > 0.008 && t - lastRateSet > 0.1) { au.playbackRate = want; curRate = want; lastRateSet = t; }
+    const ph = grid.phaseOf(pos);
+    if (lastPhase !== null && Math.floor(ph) !== Math.floor(lastPhase) && ph > lastPhase) musicBeats.push(t - (ph - Math.floor(ph)) * grid.periodAt(pos) / (au.playbackRate || 1));
+    lastPhase = ph;
+    const raw = tempo.bpm / recBpm;
+    if (raw > MAX_RATE) status("That's more than double the recording's speed, so the music is at its fastest.", true);
+    else if (raw < MIN_RATE) status("That's under half the recording's speed, so the music is at its slowest.", true);
     const wait = Math.max(2.5, tempo.bpm ? 3 * 60 / tempo.bpm : 2.5);
-    if ($("pauseOnStop").checked && t - lastBeatAt > wait) { au.pause(); playing = false; tempo.reset(); mstate("Paused"); status("Paused. Start beating again to carry on."); }
+    if ($("pauseOnStop").checked && t - lastBeatAt > wait) { au.pause(); playing = false; tempo.reset(); follower.reset(); mstate("Paused"); status("Paused. Start beating again to carry on."); }
   }
   $("bpm").firstChild.nodeValue = tempo.bpm ? Math.round(tempo.bpm) : "--";
-  $("rate").textContent = `Recording at ${(playing ? curRate : targetRate).toFixed(2)}×`;
+  const step = !playing ? "" : Math.abs(lastErr) < 0.08 ? " · in step" : lastErr < 0 ? " · catching up" : " · easing back";
+  $("rate").textContent = `Recording at ${curRate.toFixed(2)}×${step}`;
   drawStrip(t); draw(t);
   if (running) requestAnimationFrame(tick);
 }
 function drawStrip(t) {
   const span = 6, s = $("strip");
-  while (beats.length && t - beats[0] > span) beats.shift();
+  for (const list of [beats, musicBeats]) while (list.length && t - list[0] > span) list.shift();
   s.querySelectorAll("i").forEach(e => e.remove());
-  for (const b of beats) { const i = document.createElement("i"); i.style.left = (100 * (1 - (t - b) / span)) + "%"; s.appendChild(i); }
+  for (const [list, cls] of [[beats, ""], [musicBeats, "m"]]) for (const b of list) { const i = document.createElement("i"); if (cls) i.className = cls; i.style.left = (100 * (1 - (t - b) / span)) + "%"; s.appendChild(i); }
   const n = beats.length; $("lastint").textContent = n > 1 ? `last gap ${(beats[n - 1] - beats[n - 2]).toFixed(2)} s` : "";
 }
 function sizeCanvas() { const r = stage.getBoundingClientRect(), d = devicePixelRatio || 1; ov.width = Math.round(r.width * d); ov.height = Math.round(r.height * d); }
@@ -509,7 +621,8 @@ stage.addEventListener("pointermove", e => {
   if (e.pointerType !== "mouse" && !e.pressure && e.buttons === 0) return;
   const r = stage.getBoundingClientRect();
   const pts = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
-  for (const p of (pts.length ? pts : [e])) feed(p.timeStamp / 1000 || now(), (p.clientX - r.left) / r.width, (p.clientY - r.top) / r.height, 0.22);
+  const t = now(); // coalesced points keep their spacing, measured back from now
+  for (const p of (pts.length ? pts : [e])) feed(t - Math.max(0, (e.timeStamp - p.timeStamp) / 1000), (p.clientX - r.left) / r.width, (p.clientY - r.top) / r.height, 0.22);
 });
 stage.addEventListener("pointerdown", e => { if (mode === "finger") { $("hint").hidden = true; stage.setPointerCapture?.(e.pointerId); } });
 
