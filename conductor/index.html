@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Conduct the music</title>
+<meta name="claude:search" content="A browser app for conducting a piece of music with your hand. The camera follows your hand, each bounce of a conducting stroke counts as a beat, and the recording speeds up or slows down to match your tempo while keeping its pitch. Shows the live tempo, the beats you make and your hand's path over the video, with a finger or mouse mode as well. Like a virtual baton or conductor simulator.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;650&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#fbf8f6,#140a0c);--ink:light-dark(#1d1114,#f4ece9);--soft:light-dark(#6b5559,#c4aeb2);
+--curtain:light-dark(#7a1024,#5e0c1c);--panel:light-dark(#ffffff,#211216);--line:light-dark(#e8dcde,#3a2329);
+--beat:#00b8a9;--stage:#0b0a0d;--warn:light-dark(#9a5a00,#ffb84d)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:Outfit,Inter,sans-serif;font-weight:650;margin:0}
+header{background:var(--curtain);color:#fff;padding:18px 16px 16px}
+header div,main,footer{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(32px,6vw,48px);line-height:1.05}
+header p{margin:6px 0 0;color:#f6dfe3;max-width:62ch}
+main{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:20px;padding:20px 16px}
+@media(max-width:860px){main{grid-template-columns:minmax(0,1fr)}}
+#stage{position:relative;background:var(--stage);border-radius:14px;overflow:hidden;aspect-ratio:4/3;touch-action:none;user-select:none;-webkit-user-select:none;border:6px solid var(--curtain)}
+#stage video,#stage canvas{position:absolute;inset:0;width:100%;height:100%}
+#stage video{object-fit:contain;transform:scaleX(-1);opacity:.85}
+#hint{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:#e9dfe1;padding:24px;font-size:17px;pointer-events:none}
+#hint b{display:block;font-family:Outfit,sans-serif;font-size:24px;color:#fff;margin-bottom:6px}
+#readout{position:absolute;left:14px;top:10px;color:#fff;pointer-events:none;text-shadow:0 1px 6px #000}
+#bpm{font:650 clamp(44px,9vw,76px)/1 Outfit,sans-serif}
+#bpm small{font-size:.32em;font-weight:500;margin-left:6px}
+#rate{font-size:15px;color:#d9ccd0}
+#mstate{position:absolute;right:14px;top:14px;color:#fff;background:#0009;border-radius:99px;padding:4px 12px;font-size:14px;pointer-events:none}
+#strip{margin-top:12px;height:44px;position:relative;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+#strip i{position:absolute;top:8px;bottom:8px;width:4px;margin-left:-2px;border-radius:2px;background:var(--beat)}
+#strip span{position:absolute;right:10px;top:11px;font-size:14px;color:var(--soft)}
+#strip em{position:absolute;left:10px;top:11px;font-size:14px;color:var(--soft);font-style:normal}
+aside{display:flex;flex-direction:column;gap:16px}
+section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+h2{font-size:20px;margin-bottom:10px}
+label{display:flex;gap:10px;align-items:center;cursor:pointer}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+button,.file{font:600 16px Inter,sans-serif;min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:light-dark(#f4eef0,#2c1a1f);color:var(--ink);cursor:pointer;display:inline-flex;align-items:center}
+button.primary{background:var(--curtain);color:#fff;border-color:transparent}
+button:focus-visible,.file:focus-within,input:focus-visible{outline:3px solid var(--beat);outline-offset:2px}
+button[hidden]{display:none}
+.file input{position:absolute;opacity:0;width:1px;height:1px}
+input[type=number]{font:16px Inter,sans-serif;width:6.5em;min-height:44px;padding:0 10px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--ink)}
+input[type=radio],input[type=checkbox]{width:20px;height:20px;accent-color:var(--curtain)}
+.note{font-size:14px;color:var(--soft);margin:8px 0 0}
+#status{min-height:1.5em;margin:12px 0 0;font-weight:500}
+#status.warn{color:var(--warn)}
+ol{margin:0;padding-left:1.2em}ol li{margin:4px 0}
+footer{padding:0 16px 28px;color:var(--soft);font-size:14px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<header><div>
+<h1>Conduct the music</h1>
+<p>Beat time with your hand in front of the camera. The recording follows your tempo, faster or slower, without changing pitch.</p>
+</div></header>
+
+<main>
+<div>
+  <div id="stage">
+    <video id="video" playsinline muted></video>
+    <canvas id="ov"></canvas>
+    <div id="hint"><div><b>Ready when you are</b>Press Start camera, raise one hand, and conduct with an up and down beat. Each bounce at the bottom of a stroke is a beat.</div></div>
+    <div id="readout"><div id="bpm">--<small>BPM</small></div><div id="rate">Recording at 1.00×</div></div>
+    <div id="mstate">Music waiting</div>
+  </div>
+  <div id="strip" aria-hidden="true"><em>Your beats</em><span id="lastint"></span></div>
+  <p id="status" role="status" aria-live="polite"></p>
+</div>
+
+<aside>
+  <section>
+    <h2>Conduct</h2>
+    <div class="row">
+      <button id="startCam" class="primary">Start camera</button>
+      <button id="startFinger">Use finger or mouse</button>
+      <button id="stop" hidden>Stop</button>
+    </div>
+    <div class="row">
+      <button id="rewind">Back to the start</button>
+      <label><input type="checkbox" id="pauseOnStop" checked> Pause when I stop</label>
+    </div>
+    <p class="note">The music starts on your second beat. Video stays on this device: hand tracking runs in this browser, and no picture or sound is sent anywhere. The tracking code and model download once from public CDNs.</p>
+  </section>
+
+  <section>
+    <h2>Music</h2>
+    <label><input type="radio" name="src" id="srcDefault" checked> Ode to Joy (Beethoven, played by a synthesizer in this page)</label>
+    <div class="row">
+      <label class="file"><input type="file" id="file" accept="audio/*">Load your own audio</label>
+    </div>
+    <p class="note" id="fileName">MP3, WAV or other audio your browser plays. It stays on this device.</p>
+    <div class="row">
+      <label for="rbpm">Recording's own tempo</label>
+      <input type="number" id="rbpm" min="30" max="240" step="1" value="100">
+      <button id="half" aria-label="Halve the recording's tempo">½×</button>
+      <button id="dbl" aria-label="Double the recording's tempo">2×</button>
+    </div>
+    <p class="note" id="tempoNote">The tune was written at 100 beats per minute, so conducting at 100 plays it at normal speed.</p>
+  </section>
+
+  <section id="dlBox" hidden>
+    <h2>Camera version</h2>
+    <p class="note" style="margin-top:0">Inside the Claude viewer, pages aren't allowed to use the camera. Save this page as a file and open it in Chrome on a computer to conduct with the camera.</p>
+    <div class="row"><button id="dl">Save camera version</button></div>
+    <p class="note" id="dlNote"></p>
+  </section>
+
+  <section>
+    <h2>How to conduct</h2>
+    <ol>
+      <li>Keep one hand in view, palm toward the camera.</li>
+      <li>Move it down and bounce back up, once per beat. Bigger strokes are easier to read.</li>
+      <li>Speed up or slow down and the music follows over the next beat or two.</li>
+      <li>Hold still for a few seconds and the music pauses. Start beating to bring it back.</li>
+    </ol>
+  </section>
+</aside>
+</main>
+<footer>Ode to Joy is Beethoven's melody from 1824, in the public domain. The arrangement and sound are generated in your browser. Tempo range is half to double the recording's speed.</footer>
+
+<script>
+{
+// CORE START
+const Core = (() => {
+  const median = a => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+
+  // Finds the bottom of each down-and-up conducting stroke. y grows downward (0 top, 1 bottom).
+  class BeatDetector {
+    constructor(o = {}) {
+      this.minInterval = o.minInterval ?? 0.22; // seconds between beats, at most ~270 BPM
+      this.ampFactor = o.ampFactor ?? 0.45;     // stroke depth needed, in hand sizes
+      this.minAmp = o.minAmp ?? 0.025;          // and at least this share of the frame
+      this.velFactor = o.velFactor ?? 0.6;      // speed that counts as moving, hand sizes per second
+      this.tau = o.tau ?? 0.035;                // smoothing time constant
+      this.gap = o.gap ?? 0.5;                  // a pause in samples longer than this starts over
+      this.reset();
+    }
+    reset() { this.t = null; this.y = 0; this.v = 0; this.phase = 0; this.top = 0; this.bot = 0; this.botT = 0; this.lastBeat = -1e9; }
+    push(t, y, scale = 0.15) {
+      if (this.t === null || t - this.t > this.gap) {
+        const lb = this.lastBeat; this.reset(); this.lastBeat = lb;
+        this.t = t; this.y = y; this.top = y; this.bot = y; this.botT = t; return null;
+      }
+      const dt = t - this.t; if (dt <= 0) return null;
+      const ny = this.y + (1 - Math.exp(-dt / this.tau)) * (y - this.y);
+      this.v += (1 - Math.exp(-dt / (this.tau * 1.5))) * ((ny - this.y) / dt - this.v);
+      this.y = ny; this.t = t;
+      const vth = this.velFactor * scale, amp = Math.max(this.minAmp, this.ampFactor * scale);
+      let beat = null;
+      if (this.phase === 0) {
+        if (this.y < this.top) this.top = this.y;
+        if (this.v > vth) { this.phase = 1; this.bot = this.y; this.botT = t; }
+        else if (this.v < -vth) this.phase = -1;
+      } else if (this.phase === 1) {           // moving down: remember the lowest point
+        if (this.y > this.bot) { this.bot = this.y; this.botT = t; }
+        if (this.v < -vth && this.bot - this.top >= amp) {
+          if (this.botT - this.lastBeat >= this.minInterval) {
+            beat = { t: this.botT, y: this.bot, depth: this.bot - this.top };
+            this.lastBeat = this.botT;
+          }
+          this.phase = -1; this.top = this.y;
+        }
+      } else {                                 // moving up: remember the highest point
+        if (this.y < this.top) this.top = this.y;
+        if (this.v > vth) { this.phase = 1; this.bot = this.y; this.botT = t; }
+      }
+      return beat;
+    }
+  }
+
+  // Turns beat times into a smoothed tempo.
+  class TempoTracker {
+    constructor(o = {}) {
+      this.alpha = o.alpha ?? 0.4; this.maxBpm = o.maxBpm ?? 260; this.resetGap = o.resetGap ?? 2.2; this.ratio = o.ratio ?? 1.6;
+      this.reset();
+    }
+    reset() { this.last = null; this.raw = []; this.bpm = null; this.pending = null; }
+    push(t) {
+      if (this.last === null) { this.last = t; return { bpm: this.bpm, accepted: false }; }
+      const dt = t - this.last; this.last = t;
+      if (dt > this.resetGap) { this.raw = []; this.pending = null; return { bpm: this.bpm, accepted: false, restart: true }; }
+      const b = 60 / dt;
+      if (b > this.maxBpm) return { bpm: this.bpm, accepted: false };
+      if (!this.raw.length) { this.raw = [b]; this.bpm = b; return { bpm: b, accepted: true }; }
+      if (b > this.bpm * this.ratio || b < this.bpm / this.ratio) {
+        if (this.pending && Math.abs(Math.log(b / this.pending)) < 0.25) {
+          this.raw = [this.pending, b]; this.bpm = (this.pending + b) / 2; this.pending = null;
+          return { bpm: this.bpm, accepted: true, jump: true };
+        }
+        this.pending = b; return { bpm: this.bpm, accepted: false };
+      }
+      this.pending = null;
+      this.raw.push(b); if (this.raw.length > 4) this.raw.shift();
+      this.bpm += this.alpha * (median(this.raw) - this.bpm);
+      return { bpm: this.bpm, accepted: true };
+    }
+  }
+
+  // Guesses a recording's beats per minute from its sound.
+  function estimateBPM(data, sr, o = {}) {
+    const n = Math.min(data.length, Math.floor(sr * (o.maxSec ?? 120)));
+    const fps = 100, hop = Math.max(1, Math.round(sr / fps)), win = hop * 2;
+    const env = [];
+    let prevE = null, px = 0;
+    const pre = new Float32Array(n);
+    for (let i = 0; i < n; i++) { pre[i] = data[i] - 0.97 * px; px = data[i]; }
+    for (let i = 0; i + win <= n; i += hop) {
+      let s = 0; for (let j = i; j < i + win; j++) s += pre[j] * pre[j];
+      const e = Math.log(1e-10 + s / win);
+      env.push(prevE === null ? 0 : Math.max(0, e - prevE)); prevE = e;
+    }
+    const m = env.length; if (m < fps * 4) return null;
+    const w = 25, on = new Float32Array(m);
+    let acc = 0; const pref = [0]; for (let i = 0; i < m; i++) { acc += env[i]; pref.push(acc); }
+    for (let i = 0; i < m; i++) { const a = Math.max(0, i - w), b = Math.min(m, i + w + 1); on[i] = Math.max(0, env[i] - (pref[b] - pref[a]) / (b - a)); }
+    const minL = Math.floor(fps * 60 / 220), maxL = Math.ceil(fps * 60 / 45);
+    const ac = new Float32Array(maxL * 2 + 2);
+    for (let L = minL; L < ac.length; L++) { let s = 0; for (let i = L; i < m; i++) s += on[i] * on[i - L]; ac[L] = s / (m - L); }
+    let best = -1, bestL = 0, total = 0;
+    const score = new Float32Array(maxL + 1);
+    for (let L = minL; L <= maxL; L++) {
+      const bpm = 60 * fps / L, pr = Math.exp(-0.5 * (Math.log2(bpm / 110) / 0.85) ** 2);
+      score[L] = (ac[L] + 0.5 * ac[2 * L] + 0.25 * (ac[Math.round(L / 2)] || 0)) * pr; total += score[L];
+      if (score[L] > best) { best = score[L]; bestL = L; }
+    }
+    if (best <= 0) return null;
+    let L = bestL;
+    if (bestL > minL && bestL < maxL) { const a = score[bestL - 1], b = score[bestL], c = score[bestL + 1], d = a - 2 * b + c; if (d < 0) L = bestL + 0.5 * (a - c) / d; }
+    return { bpm: 60 * fps / L, confidence: best / (total / (maxL - minL + 1)) };
+  }
+
+  // Ode to Joy (Beethoven), arranged here: melody, bass on 1 and 3, chords on 2 and 4.
+  const TUNE = {
+    melody: "E4 E4 F4 G4 G4 F4 E4 D4 C4 C4 D4 E4 E4:1.5 D4:.5 D4:2 E4 E4 F4 G4 G4 F4 E4 D4 C4 C4 D4 E4 D4:1.5 C4:.5 C4:2 D4 D4 E4 C4 D4 E4:.5 F4:.5 E4 C4 D4 E4:.5 F4:.5 E4 D4 C4 D4 G3:2 E4 E4 F4 G4 G4 F4 E4 D4 C4 C4 D4 E4 D4:1.5 C4:.5 C4:2",
+    chords: "C G C G C G C GC G C G G C G C GC" // one per bar, two letters = half a bar each
+  };
+  const NOTE = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+  const midi = s => 12 * (+s.slice(1) + 1) + NOTE[s[0]];
+  function tuneNotes(transpose = 2) {
+    const out = []; let beat = 0;
+    for (const tok of TUNE.melody.split(" ")) { const [n, d] = tok.split(":"); const len = d ? +d : 1; out.push({ m: midi(n) + 12 + transpose, b: beat, len, v: 0.3, kind: "mel" }); beat += len; }
+    const bars = TUNE.chords.split(" ");
+    bars.forEach((c, i) => {
+      for (let q = 0; q < 4; q++) {
+        const ch = c.length === 2 ? c[q < 2 ? 0 : 1] : c, b = i * 4 + q;
+        const root = 36 + NOTE[ch] + (NOTE[ch] > 4 ? 0 : 12);           // C3 or G2
+        if (q === 0) out.push({ m: root + transpose, b, len: 0.9, v: 0.34, kind: "bass" });
+        else if (q === 2) out.push({ m: (root < 46 ? root + 7 : root - 5) + transpose, b, len: 0.9, v: 0.34, kind: "bass" });
+        else { const r = 55 + (NOTE[ch] + 5) % 12; for (const iv of [0, 4, 7]) out.push({ m: r + iv + transpose, b, len: 0.45, v: 0.09, kind: "chord" }); }
+      }
+    });
+    return { notes: out, beats: bars.length * 4 };
+  }
+  function renderTune(sr = 22050, bpm = 100) {
+    const { notes, beats } = tuneNotes(), spb = 60 / bpm, len = Math.round(beats * spb * sr);
+    const buf = new Float32Array(len);
+    for (const nt of notes) {
+      const f = 440 * 2 ** ((nt.m - 69) / 12), start = Math.round(nt.b * spb * sr);
+      const dur = nt.len * spb, total = Math.round((dur + 0.6) * sr);
+      const decay = nt.kind === "bass" ? 2.2 : nt.kind === "chord" ? 4 : 1.6;
+      for (let k = 0; k < total; k++) {
+        const t = k / sr;
+        let env = Math.min(1, t / 0.006) * Math.exp(-decay * t);
+        if (t > dur) env *= Math.exp(-(t - dur) * 14);
+        const w = 2 * Math.PI * f * t;
+        const s = Math.sin(w) + 0.45 * Math.exp(-3 * t) * Math.sin(2 * w) + 0.22 * Math.exp(-5 * t) * Math.sin(3 * w) + 0.1 * Math.exp(-8 * t) * Math.sin(4 * w);
+        buf[(start + k) % len] += nt.v * env * s; // tails wrap so the loop is seamless
+      }
+    }
+    let peak = 0; for (let i = 0; i < len; i++) peak = Math.max(peak, Math.abs(buf[i]));
+    for (let i = 0; i < len; i++) buf[i] *= 0.9 / peak;
+    return buf;
+  }
+  function wavBytes(buf, sr) {
+    const out = new DataView(new ArrayBuffer(44 + buf.length * 2));
+    const str = (o, s) => { for (let i = 0; i < s.length; i++) out.setUint8(o + i, s.charCodeAt(i)); };
+    str(0, "RIFF"); out.setUint32(4, 36 + buf.length * 2, true); str(8, "WAVEfmt "); out.setUint32(16, 16, true);
+    out.setUint16(20, 1, true); out.setUint16(22, 1, true); out.setUint32(24, sr, true); out.setUint32(28, sr * 2, true);
+    out.setUint16(32, 2, true); out.setUint16(34, 16, true); str(36, "data"); out.setUint32(40, buf.length * 2, true);
+    for (let i = 0; i < buf.length; i++) out.setInt16(44 + i * 2, Math.max(-1, Math.min(1, buf[i])) * 32767, true);
+    return out.buffer;
+  }
+  const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+  return { BeatDetector, TempoTracker, estimateBPM, tuneNotes, renderTune, wavBytes, clamp, median };
+})();
+// CORE END
+if (typeof window === "undefined") { globalThis.Core = Core; } else {
+
+const $ = id => document.getElementById(id);
+const stage = $("stage"), video = $("video"), ov = $("ov"), ctx = ov.getContext("2d");
+const MIN_RATE = 0.5, MAX_RATE = 2;
+const TV = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+const MODEL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
+const pristine = "<!DOCTYPE html>\n" + document.documentElement.outerHTML;
+
+const au = new Audio();
+au.preload = "auto"; au.preservesPitch = true; au.mozPreservesPitch = true; au.webkitPreservesPitch = true;
+let recBpm = 100, mode = null, stream = null, landmarker = null, running = false;
+let det = new Core.BeatDetector(), tempo = new Core.TempoTracker();
+let targetRate = 1, curRate = 1, lastRateSet = 0, lastBeatAt = -1e9, playing = false, userFile = null;
+const beats = [], trail = [], flashes = [];
+
+function status(msg, warn) { $("status").textContent = msg; $("status").classList.toggle("warn", !!warn); }
+function mstate(msg) { $("mstate").textContent = msg; }
+const now = () => performance.now() / 1000;
+
+// ----- music -----
+function loadDefault() {
+  const sr = 22050, wav = Core.wavBytes(Core.renderTune(sr, 100), sr);
+  au.src = URL.createObjectURL(new Blob([wav], { type: "audio/wav" }));
+  au.loop = true; setRecBpm(100);
+  $("tempoNote").textContent = "The tune was written at 100 beats per minute, so conducting at 100 plays it at normal speed.";
+  $("fileName").textContent = "MP3, WAV or other audio your browser plays. It stays on this device.";
+}
+function setRecBpm(b) { recBpm = Core.clamp(Math.round(b), 30, 240); $("rbpm").value = recBpm; updateTarget(); }
+$("rbpm").addEventListener("change", e => { const b = +e.target.value; if (b >= 30 && b <= 240) setRecBpm(b); else e.target.value = recBpm; });
+$("half").onclick = () => setRecBpm(recBpm / 2);
+$("dbl").onclick = () => setRecBpm(recBpm * 2);
+$("srcDefault").onchange = () => { stopMusic(); loadDefault(); status("Ode to Joy is ready."); };
+$("file").addEventListener("change", async e => {
+  const f = e.target.files[0]; if (!f) return;
+  stopMusic(); userFile = f; $("srcDefault").checked = false;
+  au.src = URL.createObjectURL(f); au.loop = false;
+  $("fileName").textContent = "Loaded: " + f.name;
+  $("tempoNote").textContent = "Working out the recording's tempo…";
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext, ac = new AC();
+    const ab = await f.arrayBuffer();
+    const buf = await new Promise((res, rej) => { const p = ac.decodeAudioData(ab, res, rej); if (p && p.then) p.then(res, rej); });
+    const n = Math.min(buf.length, buf.sampleRate * 120), mono = new Float32Array(n);
+    for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c); for (let i = 0; i < n; i++) mono[i] += d[i] / buf.numberOfChannels; }
+    ac.close?.();
+    await new Promise(r => setTimeout(r, 30));
+    const est = Core.estimateBPM(mono, buf.sampleRate);
+    if (userFile !== f) return;
+    if (est) { setRecBpm(est.bpm); $("tempoNote").textContent = `I estimate this recording at about ${Math.round(est.bpm)} beats per minute. If the music runs at half or double the speed you conduct, press ½× or 2×, or type the right number.`; }
+    else $("tempoNote").textContent = "I couldn't work out this recording's tempo. Type its beats per minute above.";
+    status("Your recording is ready.");
+  } catch (err) {
+    $("tempoNote").textContent = "I couldn't read the sound to estimate its tempo. Type its beats per minute above.";
+  }
+});
+au.addEventListener("ended", () => { playing = false; au.currentTime = 0; mstate("Finished"); status("The recording finished. Conduct again to start over."); });
+
+function unlockAudio() { // the first play has to come from a press, so start and pause straight away
+  au.muted = true;
+  const p = au.play();
+  const done = () => { if (!playing) au.pause(); au.muted = false; };
+  if (p && p.then) p.then(done, done); else done();
+}
+function stopMusic() { au.pause(); playing = false; mstate("Music waiting"); }
+function updateTarget() {
+  if (tempo.bpm) {
+    const raw = tempo.bpm / recBpm; targetRate = Core.clamp(raw, MIN_RATE, MAX_RATE);
+    if (raw > MAX_RATE) status("That's more than double the recording's speed, so the music is at its fastest.", true);
+    else if (raw < MIN_RATE) status("That's under half the recording's speed, so the music is at its slowest.", true);
+  }
+}
+
+// ----- beats -----
+function onBeat(b, x, y) {
+  const r = tempo.push(b.t);
+  lastBeatAt = now(); beats.push(lastBeatAt); flashes.push({ x, y, t: lastBeatAt });
+  if (r.bpm) {
+    updateTarget();
+    if (!playing && r.accepted) {
+      curRate = targetRate; au.playbackRate = curRate;
+      const p = au.play(); playing = true; mstate("Playing");
+      if (p && p.catch) p.catch(() => { playing = false; status("The browser blocked playback. Press Start again to allow sound.", true); });
+      status("");
+    }
+  }
+}
+function tick() {
+  const t = now();
+  if (playing) {
+    curRate += (targetRate - curRate) * Math.min(1, 0.12);
+    if (Math.abs(au.playbackRate - curRate) > 0.004 && t - lastRateSet > 0.12) { au.playbackRate = curRate; lastRateSet = t; }
+    const wait = Math.max(2.5, tempo.bpm ? 3 * 60 / tempo.bpm : 2.5);
+    if ($("pauseOnStop").checked && t - lastBeatAt > wait) { au.pause(); playing = false; tempo.reset(); mstate("Paused"); status("Paused. Start beating again to carry on."); }
+  }
+  $("bpm").firstChild.nodeValue = tempo.bpm ? Math.round(tempo.bpm) : "--";
+  $("rate").textContent = `Recording at ${(playing ? curRate : targetRate).toFixed(2)}×`;
+  drawStrip(t); draw(t);
+  if (running) requestAnimationFrame(tick);
+}
+function drawStrip(t) {
+  const span = 6, s = $("strip");
+  while (beats.length && t - beats[0] > span) beats.shift();
+  s.querySelectorAll("i").forEach(e => e.remove());
+  for (const b of beats) { const i = document.createElement("i"); i.style.left = (100 * (1 - (t - b) / span)) + "%"; s.appendChild(i); }
+  const n = beats.length; $("lastint").textContent = n > 1 ? `last gap ${(beats[n - 1] - beats[n - 2]).toFixed(2)} s` : "";
+}
+function sizeCanvas() { const r = stage.getBoundingClientRect(), d = devicePixelRatio || 1; ov.width = Math.round(r.width * d); ov.height = Math.round(r.height * d); }
+new ResizeObserver(sizeCanvas).observe(stage);
+function draw(t) {
+  const W = ov.width, H = ov.height; ctx.clearRect(0, 0, W, H);
+  while (trail.length && t - trail[0].t > 1.2) trail.shift();
+  ctx.lineCap = "round"; ctx.lineJoin = "round";
+  for (let i = 1; i < trail.length; i++) {
+    const a = trail[i - 1], b = trail[i], age = (t - b.t) / 1.2;
+    ctx.strokeStyle = `rgba(255,255,255,${0.85 * (1 - age)})`; ctx.lineWidth = Math.max(1, W / 140 * (1 - age));
+    ctx.beginPath(); ctx.moveTo(a.x * W, a.y * H); ctx.lineTo(b.x * W, b.y * H); ctx.stroke();
+  }
+  const last = trail[trail.length - 1];
+  if (last) { ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(last.x * W, last.y * H, W / 70, 0, 7); ctx.fill(); }
+  while (flashes.length && t - flashes[0].t > 0.5) flashes.shift();
+  for (const f of flashes) {
+    const k = (t - f.t) / 0.5;
+    ctx.strokeStyle = `rgba(0,184,169,${1 - k})`; ctx.lineWidth = W / 90;
+    ctx.beginPath(); ctx.arc(f.x * W, f.y * H, W / 40 + k * W / 10, 0, 7); ctx.stroke();
+  }
+  if (flashes.length && t - flashes[flashes.length - 1].t < 0.12) { ctx.fillStyle = "rgba(0,184,169,.18)"; ctx.fillRect(0, 0, W, H); }
+}
+function feed(t, x, y, scale) {
+  trail.push({ t, x, y });
+  const b = det.push(t, y, scale);
+  if (b) onBeat(b, x, b.y);
+}
+
+// ----- starting and stopping -----
+function begin(m) {
+  mode = m; running = true; det = new Core.BeatDetector(); tempo.reset(); trail.length = 0;
+  $("stop").hidden = false; $("startCam").hidden = m === "camera"; $("startFinger").hidden = m === "finger";
+  requestAnimationFrame(tick);
+}
+function stopAll() {
+  running = false; mode = null; stopMusic();
+  if (stream) { stream.getTracks().forEach(tr => tr.stop()); stream = null; video.srcObject = null; }
+  $("stop").hidden = true; $("startCam").hidden = false; $("startFinger").hidden = false;
+  $("hint").hidden = false; ctx.clearRect(0, 0, ov.width, ov.height); status("Stopped.");
+}
+$("stop").onclick = stopAll;
+$("rewind").onclick = () => { au.currentTime = 0; status("Back at the start."); };
+
+$("startCam").onclick = async () => {
+  unlockAudio();
+  if (mode) stopAll();
+  status("Asking for the camera…");
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error("no camera API"), { name: "NotSupportedError" });
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
+  } catch (err) {
+    stream = null;
+    const inFrame = window.self !== window.top;
+    if (inFrame) status("The camera can't be used inside the Claude viewer. Conduct with your finger or mouse here, or save the camera version and open it in Chrome on a computer.", true);
+    else if (err.name === "NotAllowedError") status("Camera permission was turned down. Allow the camera for this page in the browser's address bar, then press Start camera again.", true);
+    else status("No camera was found or it couldn't start. You can conduct with your finger or mouse instead.", true);
+    return;
+  }
+  video.srcObject = stream; await video.play().catch(() => {});
+  if (video.videoWidth) stage.style.aspectRatio = video.videoWidth + "/" + video.videoHeight;
+  status("Loading hand tracking…");
+  try {
+    if (!landmarker) {
+      const vision = await import(TV + "/vision_bundle.mjs");
+      const files = await vision.FilesetResolver.forVisionTasks(TV + "/wasm");
+      const make = delegate => vision.HandLandmarker.createFromOptions(files, { baseOptions: { modelAssetPath: MODEL, delegate }, runningMode: "VIDEO", numHands: 1, minHandDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
+      landmarker = await make("GPU").catch(() => make("CPU"));
+    }
+  } catch (err) {
+    status("Hand tracking couldn't load. It needs an internet connection the first time. You can conduct with your finger or mouse instead.", true);
+    stopAll(); return;
+  }
+  $("hint").hidden = true; status("Raise one hand and start beating.");
+  begin("camera"); camLoop();
+};
+let lastTs = 0, seen = 0;
+function camLoop() {
+  if (mode !== "camera" || !stream) return;
+  const step = () => {
+    if (mode !== "camera") return;
+    if (video.readyState >= 2) {
+      const ts = Math.max(lastTs + 1, performance.now()); lastTs = ts;
+      const res = landmarker.detectForVideo(video, ts), lm = res.landmarks && res.landmarks[0];
+      if (lm) {
+        seen = ts;
+        const ids = [0, 5, 9, 13, 17]; let x = 0, y = 0; for (const i of ids) { x += lm[i].x; y += lm[i].y; } x /= 5; y /= 5;
+        const ar = (video.videoWidth || 4) / (video.videoHeight || 3);
+        const scale = Math.hypot((lm[9].x - lm[0].x) * ar, lm[9].y - lm[0].y);
+        feed(ts / 1000, 1 - x, y, Math.max(0.05, scale));
+      } else if (ts - seen > 1500 && running) mstate(playing ? "Playing" : "Can't see a hand");
+    }
+    if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(step); else requestAnimationFrame(step);
+  };
+  step();
+}
+
+$("startFinger").onclick = () => {
+  unlockAudio();
+  if (mode) stopAll();
+  stage.style.aspectRatio = "";
+  $("hint").hidden = false;
+  $("hint").firstElementChild.innerHTML = "<b>Conduct here</b>Drag your finger, or move the mouse, down and back up in this box once per beat.";
+  status("Move down and up in the dark box, once per beat.");
+  begin("finger");
+};
+stage.addEventListener("pointermove", e => {
+  if (mode !== "finger") return;
+  if (e.pointerType !== "mouse" && !e.pressure && e.buttons === 0) return;
+  const r = stage.getBoundingClientRect();
+  const pts = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+  for (const p of (pts.length ? pts : [e])) feed(p.timeStamp / 1000 || now(), (p.clientX - r.left) / r.width, (p.clientY - r.top) / r.height, 0.22);
+});
+stage.addEventListener("pointerdown", e => { if (mode === "finger") { $("hint").hidden = true; stage.setPointerCapture?.(e.pointerId); } });
+
+// ----- saving the camera version (only inside the Claude viewer) -----
+if (window.self !== window.top && location.protocol !== "file:" && window.claude?.use) {
+  window.claude.use("downloads").then(dl => {
+    if (!dl) return;
+    $("dlBox").hidden = false;
+    $("dl").onclick = () => {
+      $("dlNote").textContent = "";
+      dl.save({ filename: "conductor.html", data: pristine })
+        .then(() => { $("dlNote").textContent = "Saved. Open conductor.html in Chrome on a computer and press Start camera."; })
+        .catch(err => { $("dlNote").textContent = err && err.code === "declined" ? "Not saved." : "It couldn't be saved from here. The file is also in this task in Claude Duet."; });
+    };
+  }).catch(() => {});
+}
+
+loadDefault();
+tick();
+}
+}
+</script>
+</body>
+</html>
