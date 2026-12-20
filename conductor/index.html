@@ -233,14 +233,16 @@ const Core = (() => {
     }
     push(t) {
       if (this.last === null) { this.last = t; return { bpm: this.bpm, accepted: false }; }
-      const dt = t - this.last; this.last = t;
+      const prevLast = this.last, dt = t - this.last; this.last = t;
       if (dt > this.resetGap) { this.gaps = []; this.pending = null; return { bpm: this.bpm, accepted: false, restart: true }; }
       if (60 / dt > this.maxBpm) return { bpm: this.bpm, accepted: false };
       if (!this.gaps.length) return this.accept(dt);
       const ratio = dt * this.bpm / 60; // this gap in current beats
-      if (ratio > 1.75 && ratio < 2.3 && !this.splitLast) { this.splitLast = true; this.pending = null; return this.accept(dt / 2, { missed: true }); } // a beat went unseen
+      const afterExtra = this.sawExtra; this.sawExtra = false;
+      if (ratio > (afterExtra ? 1.4 : 1.75) && ratio < 2.3 && !this.splitLast) { this.splitLast = true; this.pending = null; return this.accept(dt / 2, { missed: true }); } // a beat went unseen
       this.splitLast = false;
-      if (ratio < 0.55 || ratio > 1.75) { // far off: believe it only if the next gap agrees
+      if (ratio < 0.55) { this.last = prevLast; this.sawExtra = true; return { bpm: this.bpm, accepted: false, extra: true }; } // far too soon: an extra jolt, so measure the next gap from the last real beat
+      if (ratio > 1.75) { // far off: believe it only if the next gap agrees
         if (this.pending && Math.abs(Math.log(dt / this.pending)) < 0.25) { const p = this.pending; this.pending = null; this.gaps = [p]; this.bpm = 60 / p; return this.accept(dt, { jump: true }); }
         this.pending = dt; return { bpm: this.bpm, accepted: false };
       }
@@ -667,11 +669,17 @@ const Core = (() => {
   // Keeps the music's beats on the conductor's beats, the way a player follows a baton:
   // it predicts where the next beat falls and leans the speed so the music arrives there.
   class Follower {
-    constructor(o = {}) { this.gain = o.gain ?? 2; this.minC = o.minC ?? 0.5; this.maxC = o.maxC ?? 1.8; this.wait = o.wait ?? 1.15; this.trust = o.trust ?? 0.85; this.reset(); }
-    reset() { this.lastBeat = null; this.P = null; }
+    constructor(o = {}) { this.gain = o.gain ?? 1.5; this.minC = o.minC ?? 0.8; this.maxC = o.maxC ?? 1.25; this.wait = o.wait ?? 1.15; this.trust = o.trust ?? 0.6; this.slew = o.slew ?? 1; this.early = o.early ?? 0.4; this.reset(); }
+    reset() { this.lastBeat = null; this.P = null; this.lastR = null; this.lastT = null; }
     beat(t, bpm, next) {
       // Trust each bounce mostly, but not fully, so a shaky hand doesn't shake the music.
-      if (this.lastBeat !== null) { const pred = this.lastBeat + this.P, d = t - pred; this.lastBeat = Math.abs(d) < 0.5 * this.P ? pred + this.trust * d : t; }
+      if (this.lastBeat !== null) {
+        const pred = this.lastBeat + this.P, d = t - pred;
+        if (d < -this.early * this.P) return; // far too soon after the last beat: an extra jolt, not a beat
+        if (Math.abs(d) < 0.5 * this.P) this.lastBeat = pred + this.trust * d;
+        else if (Math.abs(d - this.P) < 0.3 * this.P && this.early < 1) this.lastBeat = pred + this.P + this.trust * (d - this.P); // one beat was missed
+        else this.lastBeat = t;
+      }
       else this.lastBeat = t;
       this.P = next || 60 / bpm;
     }
@@ -680,7 +688,10 @@ const Core = (() => {
     error(now, grid, pos) { const e = grid.phaseOf(pos) - this.conductorPhase(now); return e - Math.round(e); }
     rate(now, grid, pos) {
       const e = this.error(now, grid, pos), c = clamp(1 - this.gain * e, this.minC, this.maxC);
-      return { rate: grid.periodAt(pos) / this.P * c, error: e };
+      let r = grid.periodAt(pos) / this.P * c;
+      if (this.lastR !== null && now > this.lastT) { const step = this.slew * (now - this.lastT); r = clamp(r, this.lastR - step, this.lastR + step); } // change speed gradually
+      this.lastR = r; this.lastT = now;
+      return { rate: r, error: e };
     }
     // Where to start playing so the music's next beat lands on the conductor's next beat.
     // Given the conductor's next beat number, it waits for their next 1 and comes in on a bar line.
