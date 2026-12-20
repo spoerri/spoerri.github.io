@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Conduct the music</title>
-<meta name="claude:search" content="A browser app for conducting a piece of music with your hand. The camera follows your conducting movement while ignoring your face, each bounce of a conducting stroke counts as a beat, and the recording leans faster or slower so its own beats land on your bounces, keeping its pitch. Shows the live tempo, your beats beside the music's beats and your hand's path over the video, with a finger or mouse mode as well. Like a virtual baton or conductor simulator.">
+<meta name="claude:search" content="A browser app for conducting a piece of music with your hand. The page works out the piece's time signature, the camera picks out whatever traces that conducting pattern (an upside-down T in 4/4) and numbers the beats, and the recording leans faster or slower so its own beats land on your bounces, keeping its pitch. Shows the live tempo, your beats beside the music's beats and your hand's path over the video, with a finger or mouse mode as well. Like a virtual baton or conductor simulator.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;650&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
@@ -32,6 +32,7 @@ main{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:20px;
 #bpm{font:650 clamp(44px,9vw,76px)/1 Outfit,sans-serif}
 #bpm small{font-size:.32em;font-weight:500;margin-left:6px}
 #rate{font-size:15px;color:#d9ccd0}
+#count{display:flex;gap:6px;margin-top:6px}#count span{font:650 20px/1 Outfit,sans-serif;width:30px;height:30px;display:grid;place-items:center;border-radius:50%;background:#0008;color:#d9ccd0}#count span.on{background:var(--beat);color:#fff}
 #mstate{position:absolute;right:14px;top:14px;color:#fff;background:#0009;border-radius:99px;padding:4px 12px;font-size:14px;pointer-events:none}
 #strip{margin-top:12px;height:52px;position:relative;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
 #strip i{position:absolute;top:50%;bottom:6px;width:4px;margin-left:-2px;border-radius:2px;background:var(--beat)}
@@ -48,6 +49,7 @@ button.primary{background:var(--curtain);color:#fff;border-color:transparent}
 button:focus-visible,.file:focus-within,input:focus-visible{outline:3px solid var(--beat);outline-offset:2px}
 button[hidden]{display:none}
 .file input{position:absolute;opacity:0;width:1px;height:1px}
+select{font:16px Inter,sans-serif;min-height:44px;padding:0 10px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--ink)}
 input[type=number]{font:16px Inter,sans-serif;width:6.5em;min-height:44px;padding:0 10px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--ink)}
 input[type=range]{width:11em;height:44px;accent-color:var(--curtain)}
 input[type=radio],input[type=checkbox]{width:20px;height:20px;accent-color:var(--curtain)}
@@ -62,7 +64,7 @@ footer{padding:0 16px 28px;color:var(--soft);font-size:14px}
 <body>
 <header><div>
 <h1>Conduct the music</h1>
-<p>Beat time with your hand in front of the camera. The recording puts its beats on your bounces, faster or slower, without changing pitch.</p>
+<p>Conduct in front of the camera. The page finds the piece's time signature, follows whatever traces the pattern, and puts the music's beats on yours without changing pitch.</p>
 </div></header>
 
 <main>
@@ -70,8 +72,8 @@ footer{padding:0 16px 28px;color:var(--soft);font-size:14px}
   <div id="stage">
     <video id="video" playsinline muted></video>
     <canvas id="ov"></canvas>
-    <div id="hint"><div><b>Ready when you are</b>Press Start camera and conduct with an up and down beat. Each bounce at the bottom of a stroke is a beat. The camera follows what moves and ignores your face.</div></div>
-    <div id="readout"><div id="bpm">--<small>BPM</small></div><div id="rate">Recording at 1.00×</div></div>
+    <div id="hint"><div><b>Ready when you are</b>Press Start camera and conduct the pattern shown in the corner. For 4/4 that is an upside-down T: down to 1, in to 2, out to 3, up to 4. The camera works out which moving thing is beating the pattern.</div></div>
+    <div id="readout"><div id="bpm">--<small>BPM</small></div><div id="rate">Recording at 1.00×</div><div id="count"></div></div>
     <div id="mstate">Music waiting</div>
   </div>
   <div id="strip" aria-hidden="true"><em>Music above, your beats below</em><span id="lastint"></span></div>
@@ -86,9 +88,14 @@ footer{padding:0 16px 28px;color:var(--soft);font-size:14px}
       <button id="startFinger">Use finger or mouse</button>
       <button id="stop" hidden>Stop</button>
     </div>
+    <div class="row" role="radiogroup" aria-label="How you beat time">
+      <label><input type="radio" name="style" id="stylePattern" checked> Conducting pattern</label>
+      <label><input type="radio" name="style" id="styleBounce"> One bounce per beat</label>
+    </div>
+    <p class="note" id="patternNote"></p>
     <div class="row" role="radiogroup" aria-label="What the camera follows">
-      <label><input type="radio" name="follow" id="followMotion" checked> Follow any movement</label>
-      <label><input type="radio" name="follow" id="followHand"> Follow my hand's shape</label>
+      <label><input type="radio" name="follow" id="followMotion" checked> Whatever moves in the pattern</label>
+      <label><input type="radio" name="follow" id="followHand"> My index fingertip</label>
     </div>
     <div class="row">
       <button id="rewind">Back to the start</button>
@@ -115,6 +122,10 @@ footer{padding:0 16px 28px;color:var(--soft);font-size:14px}
       <button id="half" aria-label="Halve the recording's tempo">½×</button>
       <button id="dbl" aria-label="Double the recording's tempo">2×</button>
     </div>
+    <div class="row">
+      <label for="meter">Time signature</label>
+      <select id="meter"><option value="" id="meterAuto">As found (4/4)</option><option value="2">2/4</option><option value="3">3/4</option><option value="4">4/4</option></select>
+    </div>
     <p class="note" id="tempoNote">The tune was written at 100 beats per minute, so conducting at 100 plays it at normal speed.</p>
   </section>
 
@@ -128,10 +139,10 @@ footer{padding:0 16px 28px;color:var(--soft);font-size:14px}
   <section>
     <h2>How to conduct</h2>
     <ol>
-      <li>Keep your conducting hand in view, below or beside your face. Movement around your face is ignored, so nodding along is fine.</li>
-      <li>Move it down and bounce back up, once per beat. Bigger strokes are easier to read.</li>
-      <li>Speed up, slow down or push a beat early, and the music leans to land on your next bounce, like a player following a conductor.</li>
-      <li>Hold still for a few seconds and the music pauses. Start beating to bring it back.</li>
+      <li>Beat the pattern for the piece's time signature, shown in the corner of the picture. For 4/4: down to 1, in to 2, out to 3, up to 4.</li>
+      <li>Make each corner a small stop or bounce, so the camera can tell where the beat is. Bigger strokes are easier to read.</li>
+      <li>After about a bar it locks on to whatever is tracing the pattern, your hand, fingertip or a pencil, and ignores other movement like your head.</li>
+      <li>The music comes in on your next beat 1 and then leans to keep its beats on yours. Hold still for a few seconds and it pauses.</li>
     </ol>
   </section>
 </aside>
@@ -192,13 +203,15 @@ const Core = (() => {
   // It also predicts the next gap from the trend, so a speed-up or slow-down is followed as it happens.
   class TempoTracker {
     constructor(o = {}) {
-      this.alpha = o.alpha ?? 0.75; this.calm = o.calm ?? 0.3; this.trend = o.trend ?? 0.6; this.maxBpm = o.maxBpm ?? 260; this.resetGap = o.resetGap ?? 2.2;
+      this.bar = o.bar ?? 1; this.alpha = o.alpha ?? 0.75; this.calm = o.calm ?? 0.3; this.trend = o.trend ?? 0.6; this.maxBpm = o.maxBpm ?? 260; this.resetGap = o.resetGap ?? 2.2;
       this.reset();
     }
     reset() { this.last = null; this.gaps = []; this.bpm = null; this.pending = null; this.splitLast = false; this.next = null; this.lastDev = null; }
     accept(gap, extra = {}) {
       this.gaps.push(gap); if (this.gaps.length > 6) this.gaps.shift();
       const g = this.gaps, n = g.length;
+      // In a conducting pattern some corners come a little early and others late, so judge the tempo over a whole bar.
+      if (this.bar > 1 && n >= 2) { const k = Math.min(this.bar, n); gap = g.slice(-k).reduce((a, b) => a + b, 0) / k; }
       // Gaps that keep moving one way, or jump a lot, are a real change: follow them closely.
       // Gaps that wobble back and forth are a shaky hand: smooth them out.
       const prev = n === 1 ? gap : 60 / this.bpm, dev = gap - prev, same = this.lastDev !== null && Math.sign(dev) === Math.sign(this.lastDev);
@@ -233,42 +246,6 @@ const Core = (() => {
     }
   }
 
-  // Follows whatever moves in a small grey picture of the camera, leaving out a masked box (the face).
-  // Returns the centre of the movement, 0..1 across and down, or null when too little moves.
-  class MotionTracker {
-    constructor(o = {}) { this.minShare = o.minShare ?? 0.004; this.floor = o.floor ?? 14; this.top = o.top ?? 0.35; this.weak = o.weak ?? 0.45; this.prev = null; this.shares = []; }
-    reset() { this.prev = null; this.shares = []; }
-    push(gray, w, h, mask) {
-      const N = w * h;
-      if (!this.prev || this.prev.length !== N) { this.prev = gray.slice(); return null; }
-      const d = new Uint8Array(N), hist = new Uint32Array(256);
-      for (let i = 0; i < N; i++) { const v = Math.abs(gray[i] - this.prev[i]); d[i] = v; hist[v]++; }
-      this.prev.set(gray);
-      let acc = 0, med = 0; for (; med < 255; med++) { acc += hist[med]; if (acc >= N / 2) break; }
-      const thr = Math.max(this.floor, med * 3 + 6);
-      const mx0 = mask ? mask.x0 * w : -1, mx1 = mask ? mask.x1 * w : -1, my0 = mask ? mask.y0 * h : -1, my1 = mask ? mask.y1 * h : -1;
-      // Rows of movement, top to bottom. A conducting hand is the top end of a moving arm,
-      // so follow the upper part of the movement rather than its middle, which the forearm drags down.
-      const rowW = new Float64Array(h), rowX = new Float64Array(h);
-      let sw = 0, cnt = 0;
-      for (let y = 0; y < h; y++) {
-        const inY = y >= my0 && y <= my1;
-        for (let x = 0; x < w; x++) {
-          const v = d[y * w + x]; if (v <= thr) continue;
-          if (inY && x >= mx0 && x <= mx1) continue;
-          const wt = v - thr; rowW[y] += wt; rowX[y] += wt * x; sw += wt; cnt++;
-        }
-      }
-      if (cnt < this.minShare * N || sw === 0) return null;
-      // When the hand slows at a turn, only scraps of the arm still move and the centre jumps: skip those frames.
-      const share = cnt / N, hist2 = this.shares; hist2.push(share); if (hist2.length > 16) hist2.shift();
-      const typical = [...hist2].sort((a, b) => a - b)[hist2.length >> 1];
-      if (hist2.length >= 4 && share < this.weak * typical) return null;
-      const want = sw * this.top; let got = 0, sy = 0, sx = 0;
-      for (let y = 0; y < h && got < want; y++) { const take = Math.min(rowW[y], want - got), f = rowW[y] ? take / rowW[y] : 0; got += take; sy += take * y; sx += f * rowX[y]; }
-      return { x: (sx / got + 0.5) / w, y: (sy / got + 0.5) / h, share: cnt / N };
-    }
-  }
   // Drops one-frame jumps: each point comes out one frame late, as the middle of three, with its own time.
   class Median3 {
     constructor() { this.buf = []; }
@@ -281,10 +258,208 @@ const Core = (() => {
       return { t: b[1].t, x: xs[1], y: ys[1] };
     }
   }
-  // Grows a face box so it also covers hair, ears and chin. Coordinates are 0..1.
-  function faceMask(b, vw, vh) {
-    const x = b.originX / vw, y = b.originY / vh, w = b.width / vw, h = b.height / vh;
-    return { x0: x - 0.35 * w, x1: x + 1.35 * w, y0: y - 0.45 * h, y1: y + 1.3 * h };
+  // Finds the separate moving things in a small grey picture of the camera.
+  // Each comes back with the centre of its upper part (a hand is the top end of a moving arm), 0..1 across and down.
+  class MotionBlobs {
+    constructor(o = {}) { this.floor = o.floor ?? 14; this.minArea = o.minArea ?? 0.0012; this.top = o.top ?? 0.5; this.grow = o.grow ?? 2; this.prev = null; }
+    reset() { this.prev = null; }
+    push(gray, w, h) {
+      const N = w * h;
+      if (!this.prev || this.prev.length !== N) { this.prev = gray.slice(); return []; }
+      const d = new Uint8Array(N), hist = new Uint32Array(256);
+      for (let i = 0; i < N; i++) { const v = Math.abs(gray[i] - this.prev[i]); d[i] = v; hist[v]++; }
+      let acc = 0, med = 0; for (; med < 255; med++) { acc += hist[med]; if (acc >= N / 2) break; }
+      const thr = Math.max(this.floor, med * 3 + 6);
+      const grown = new Uint8Array(N), R = this.grow; // grow each moving pixel so the edges of one moving thing join up
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d[y * w + x] > thr)
+        for (let yy = Math.max(0, y - R); yy <= Math.min(h - 1, y + R); yy++) for (let xx = Math.max(0, x - R); xx <= Math.min(w - 1, x + R); xx++) grown[yy * w + xx] = 1;
+      const seen = new Uint8Array(N), rowW = new Float64Array(h), rowX = new Float64Array(h), stack = [], blobs = [];
+      for (let s0 = 0; s0 < N; s0++) {
+        if (!grown[s0] || seen[s0]) continue;
+        stack.push(s0); seen[s0] = 1;
+        let cnt = 0, sw = 0, y0 = h, y1 = -1;
+        while (stack.length) {
+          const i = stack.pop(), x = i % w, y = (i - x) / w;
+          const v = d[i]; if (v > thr) { const wt = v - thr; rowW[y] += wt; rowX[y] += wt * x; sw += wt; cnt++; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+          if (x > 0 && grown[i - 1] && !seen[i - 1]) { seen[i - 1] = 1; stack.push(i - 1); }
+          if (x < w - 1 && grown[i + 1] && !seen[i + 1]) { seen[i + 1] = 1; stack.push(i + 1); }
+          if (y > 0 && grown[i - w] && !seen[i - w]) { seen[i - w] = 1; stack.push(i - w); }
+          if (y < h - 1 && grown[i + w] && !seen[i + w]) { seen[i + w] = 1; stack.push(i + w); }
+        }
+        if (cnt >= this.minArea * N && sw > 0) {
+          const want = sw * this.top; let got = 0, sy = 0, sx = 0;
+          for (let y = y0; y <= y1 && got < want; y++) { if (!rowW[y]) continue; const take = Math.min(rowW[y], want - got), f = take / rowW[y]; got += take; sy += take * y; sx += f * rowX[y]; }
+          blobs.push({ x: (sx / got + 0.5) / w, y: (sy / got + 0.5) / h, area: cnt / N });
+        }
+        for (let y = y0; y <= y1; y++) { rowW[y] = 0; rowX[y] = 0; }
+      }
+      this.prev.set(gray);
+      return blobs;
+    }
+  }
+
+  // Finds the beats in a 2D path: each place where the movement slows and turns a corner
+  // (the bottom of the downstroke, the ends of the side strokes, the top), as in a conducting pattern.
+  class TurnDetector {
+    constructor(o = {}) {
+      this.tau = o.tau ?? 0.035; this.turnCos = Math.cos((o.turnDeg ?? 55) * Math.PI / 180); this.dip = o.dip ?? 0.65;
+      this.minDist = o.minDist ?? 0.05; this.vth = o.vth ?? 0.1; this.minInterval = o.minInterval ?? 0.18; this.gap = o.gap ?? 0.5; this.slowWeight = o.slowWeight ?? 0.5;
+      this.lastBeat = -1e9; this.t = null;
+    }
+    reset() { this.t = null; this.lastBeat = -1e9; }
+    push(t, x, y) {
+      if (this.t === null || t - this.t > this.gap) {
+        Object.assign(this, { t, x, y, vx: 0, vy: 0, peak: 0, dir: null, min: Infinity, minT: t, minX: x, minY: y, travel: 0, sx: x, sy: y, buf: [{ t, x, y }] });
+        return null;
+      }
+      this.buf.push({ t, x, y }); while (this.buf.length > 2 && t - this.buf[0].t > 1.2) this.buf.shift();
+      const dt = t - this.t; if (dt <= 0) return null;
+      const a = 1 - Math.exp(-dt / this.tau), nx = this.x + a * (x - this.x), ny = this.y + a * (y - this.y);
+      const av = 1 - Math.exp(-dt / (this.tau * 1.5));
+      this.vx += av * ((nx - this.x) / dt - this.vx); this.vy += av * ((ny - this.y) / dt - this.vy);
+      this.travel += Math.hypot(nx - this.x, ny - this.y);
+      this.x = nx; this.y = ny; this.t = t;
+      const s = Math.hypot(this.vx, this.vy);
+      let beat = null;
+      if (s > this.vth) {
+        const ux = this.vx / s, uy = this.vy / s;
+        if (this.dir && ux * this.dir[0] + uy * this.dir[1] < this.turnCos && this.min < this.dip * this.peak && this.travel >= this.minDist) {
+          // the smoothed speed lags, so find the real corner: the slowest raw point near the smoothed minimum
+          const c = this.corner(this.minT, ux, uy);
+          if (c.t - this.lastBeat >= this.minInterval) {
+            beat = { t: c.t, x: c.x, y: c.y, dx: c.x - this.sx, dy: c.y - this.sy };
+            this.lastBeat = c.t; this.sx = c.x; this.sy = c.y;
+          }
+          this.peak = s; this.dir = [ux, uy]; this.min = Infinity; this.travel = Math.hypot(nx - this.minX, ny - this.minY);
+        } else if (!this.dir || s >= 0.85 * this.peak) { // take the stroke's direction while it moves fast
+          if (s > this.peak) { this.peak = s; this.min = Infinity; }
+          const bx = this.dir ? this.dir[0] * 0.7 + ux * 0.3 : ux, by = this.dir ? this.dir[1] * 0.7 + uy * 0.3 : uy, bl = Math.hypot(bx, by) || 1;
+          this.dir = [bx / bl, by / bl];
+        }
+      }
+      if (s < this.min) { this.min = s; this.minT = t; this.minX = nx; this.minY = ny; }
+      return beat;
+    }
+    corner(tMin, ox, oy) {
+      // Two views of where the corner was, averaged: the point furthest out in the direction the path turned away from
+      // (incoming minus outgoing direction, right for reversals and right angles alike), and the slowest point.
+      const kx = this.dir[0] - ox, ky = this.dir[1] - oy, b = this.buf;
+      let geo = null, slow = null;
+      for (let i = 1; i < b.length - 1; i++) {
+        const p = b[i];
+        if (p.t <= this.lastBeat || p.t < tMin - 0.35 || p.t > tMin + 0.05) continue;
+        const v = p.x * kx + p.y * ky;
+        if (!geo || v > geo.v) geo = { v, p };
+        const sp = Math.hypot(b[i + 1].x - b[i - 1].x, b[i + 1].y - b[i - 1].y) / ((b[i + 1].t - b[i - 1].t) || 1);
+        if (!slow || sp < slow.v) slow = { v: sp, p };
+      }
+      if (!geo) return { t: this.minT, x: this.minX, y: this.minY };
+      const t = slow ? (1 - this.slowWeight) * geo.p.t + this.slowWeight * slow.p.t : geo.p.t;
+      return { t, x: geo.p.x, y: geo.p.y };
+    }
+  }
+
+  // The stroke that leads into each beat of a bar, as seen on screen (y grows downward).
+  // 4/4 is the upside-down T: down to 1, across to 2, back across to 3, up to 4.
+  const PATTERNS = { 2: [[0, 1], [0, -1]], 3: [[0, 1], [1, 0], [-0.6, -0.8]], 4: [[0, 1], [-1, 0], [1, 0], [-0.45, -0.9]] };
+  // Where each beat sits in the pattern drawing, for the picture on screen.
+  const PATTERN_POINTS = { 2: [[0.5, 1], [0.5, 0]], 3: [[0.3, 1], [1, 0.9], [0.4, 0]], 4: [[0.5, 1], [0, 0.95], [1, 0.95], [0.5, 0]] };
+  // How well a run of strokes matches the pattern, and which beat of the bar the last stroke led into.
+  function fitPattern(strokes, M) {
+    const T = PATTERNS[M] || PATTERNS[4], n = strokes.length;
+    let best = { fit: -1, worst: -1, num: null, mirror: 1 };
+    if (n < 2) return best;
+    for (const mirror of [1, -1]) for (let rot = 0; rot < M; rot++) {
+      const sum = new Float64Array(M), cnt = new Float64Array(M);
+      for (let i = 0; i < n; i++) {
+        const [dx, dy] = strokes[i], l = Math.hypot(dx, dy); if (!l) continue;
+        const k = (rot + i) % M, [tx, ty] = T[k], tl = Math.hypot(tx, ty);
+        sum[k] += (dx * tx * mirror + dy * ty) / tl; cnt[k] += l; // longer strokes count for more; a tiny wobble says little about direction
+      }
+      let tot = 0, c = 0, worst = 1;
+      for (let k = 0; k < M; k++) if (cnt[k]) { tot += sum[k]; c += cnt[k]; worst = Math.min(worst, sum[k] / cnt[k]); }
+      const fit = c ? tot / c : -1;
+      if (fit > best.fit) best = { fit, worst, num: ((rot + n - 1) % M) + 1, mirror };
+    }
+    return best;
+  }
+
+  // Follows every moving thing at once, works out which one is beating time in the pattern, and passes on its beats.
+  class Candidates {
+    constructor(o = {}) { this.style = o.style ?? "pattern"; this.meter = o.meter ?? 4; this.maxTracks = o.maxTracks ?? 6; this.join = o.join ?? 0.2; this.window = o.window ?? 5; this.minScore = o.minScore ?? 0.004; this.minFit = o.minFit ?? 0.6; this.minWorst = o.minWorst ?? 0.35; this.minAmp = o.minAmp ?? 0.06; this.reset(); }
+    reset() { this.tracks = []; this.chosen = null; this.nextId = 1; this.lastEmit = -1e9; }
+    detector() { return this.style === "pattern" ? new TurnDetector() : new BeatDetector(); }
+    score(tr, now) {
+      const bs = tr.beats.filter(b => now - b.t < this.window);
+      if (bs.length < (this.style === "pattern" ? this.meter + 2 : 3)) return 0; // a pattern needs a full bar to recognise
+      const gaps = bs.slice(1).map((b, i) => b.t - bs[i].t), mean = gaps.reduce((a, b) => a + b, 0) / gaps.length;
+      const sd = Math.sqrt(gaps.reduce((a, g) => a + (g - mean) ** 2, 0) / gaps.length), reg = clamp(1 - 2 * sd / mean, 0, 1);
+      const amp = median(bs.slice(1).map(b => Math.hypot(b.dx, b.dy)));
+      let fit = 1;
+      if (this.style === "pattern") { tr.fit = fitPattern(bs.slice(1).map(b => [b.dx, b.dy]), this.meter); fit = tr.fit.fit; if (fit < this.minFit || tr.fit.worst < this.minWorst) return 0; }
+      if (amp < this.minAmp) return 0;
+      const fresh = now - bs[bs.length - 1].t < 2.5 * mean ? 1 : 0.3;
+      return amp * reg * (0.3 + fit) * fresh * Math.min(1, bs.length / 4);
+    }
+    push(t, blobs) {
+      // two blobs close together are usually the leading and trailing edge of one moving hand
+      const bl = [...blobs].sort((a, b) => b.area - a.area), merged = [];
+      for (const b of bl) { const m = merged.find(o => Math.hypot(o.x - b.x, o.y - b.y) < 0.08); if (m) { const A = m.area + b.area; m.x = (m.x * m.area + b.x * b.area) / A; m.y = (m.y * m.area + b.y * b.area) / A; m.area = A; } else merged.push({ ...b }); }
+      const used = new Set(), order = [...this.tracks].sort((a, b) => (b === this.chosen) - (a === this.chosen) || b.score - a.score);
+      for (const tr of order) {
+        let bi = -1, bd = this.join;
+        merged.forEach((b, i) => { if (used.has(i)) return; const dd = Math.hypot(b.x - tr.x, b.y - tr.y); if (dd < bd) { bd = dd; bi = i; } });
+        if (bi >= 0) { used.add(bi); this.update(tr, t, merged[bi]); }
+      }
+      merged.forEach((b, i) => {
+        if (used.has(i)) return;
+        if (this.tracks.length >= this.maxTracks) { // make room by dropping the weakest track that isn't the chosen one
+          const weak = this.tracks.filter(x => x !== this.chosen && t - x.born > 1).sort((a, c) => a.score - c.score)[0];
+          if (!weak) return; this.tracks.splice(this.tracks.indexOf(weak), 1);
+        }
+        const tr = { id: this.nextId++, x: b.x, y: b.y, last: t, born: t, med: new Median3(), det: this.detector(), beats: [], score: 0, fit: null };
+        this.tracks.push(tr); this.update(tr, t, b);
+      });
+      this.tracks = this.tracks.filter(tr => t - tr.last < (tr === this.chosen ? 1.5 : 0.8));
+      if (this.chosen && !this.tracks.includes(this.chosen)) this.chosen = null;
+      for (const tr of this.tracks) tr.score = this.score(tr, t);
+      const best = this.tracks.reduce((a, b) => (!a || b.score > a.score ? b : a), null);
+      let switched = false;
+      if (this.chosen && this.chosen.score <= 0 && t - (this.chosen.beats.at(-1)?.t ?? 0) > 1.5) this.chosen = null; // it stopped beating the pattern
+      if (best && best.score > this.minScore && (!this.chosen || (best !== this.chosen && best.score > 1.4 * this.chosen.score))) { this.chosen = best; switched = true; }
+      const out = [];
+      if (this.chosen) {
+        const tr = this.chosen, fresh = switched ? tr.beats.slice(-2) : tr.beats.filter(b => b.t > this.lastEmit);
+        for (const b of fresh) {
+          let num = null;
+          if (this.style === "pattern" && tr.fit && tr.fit.fit >= 0.5) { const back = tr.beats.length - 1 - tr.beats.indexOf(b); num = (((tr.fit.num - 1 - back) % this.meter) + this.meter) % this.meter + 1; }
+          out.push({ ...b, num });
+        }
+        if (fresh.length) this.lastEmit = fresh[fresh.length - 1].t;
+      }
+      return { beats: out, chosen: this.chosen, tracks: this.tracks, switched };
+    }
+    update(tr, t, b) {
+      tr.x = b.x; tr.y = b.y; tr.last = t;
+      const p = tr.med.push(t, b.x, b.y); if (!p) return;
+      let beat = this.style === "pattern" ? tr.det.push(p.t, p.x, p.y) : tr.det.push(p.t, p.y, 0.1);
+      if (beat && this.style !== "pattern") beat = { t: beat.t, x: p.x, y: beat.y, dx: 0, dy: beat.depth };
+      if (beat) { tr.beats.push(beat); while (tr.beats.length && t - tr.beats[0].t > this.window + 1) tr.beats.shift(); }
+    }
+  }
+
+  // Time signature of a recording from which beats are loudest: returns 2, 3 or 4 and the first downbeat.
+  function estimateMeter({ on, fps }, beats, force = null) {
+    if (beats.length < 12) return { meter: force || 4, down: 0, sure: false };
+    const s = beats.map(b => { const f = Math.round(b * fps) - 2; let m = 0; for (let k = f - 3; k <= f + 3; k++) m = Math.max(m, on[k] || 0); return m; });
+    const mean = s.reduce((a, b) => a + b, 0) / s.length || 1, score = {}, down = {};
+    for (const M of [2, 3, 4]) {
+      score[M] = 0; down[M] = 0;
+      for (let ph = 0; ph < M; ph++) { let sum = 0, c = 0; for (let k = ph; k < s.length; k += M) { sum += s[k]; c++; } const r = sum / c / mean; if (r > score[M]) { score[M] = r; down[M] = ph; } }
+    }
+    // a strong beat every 4 also shows up every 2, so prefer 4 unless 2 or 3 is clearly stronger
+    const meter = force || (score[3] > score[4] * 1.06 && score[3] > score[2] * 1.03 ? 3 : score[2] > score[4] * 1.08 ? 2 : 4);
+    return { meter, down: down[meter], sure: score[meter] > 1.15, score };
   }
 
   // Onset strength of a recording, about 100 frames a second: how much new sound starts in each frame.
@@ -357,15 +532,15 @@ const Core = (() => {
     const find = pos => { let lo = 0, hi = n - 1; while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (beats[mid] <= pos) lo = mid; else hi = mid; } return lo; };
     const beatAt = i => i < 0 ? beats[0] + i * fP : i >= n ? beats[n - 1] + (i - n + 1) * lP : beats[i];
     return {
-      beats, loop: !!o.loop, duration: o.duration ?? beats[n - 1] + lP,
+      beats, loop: !!o.loop, duration: o.duration ?? beats[n - 1] + lP, meter: o.meter ?? 4, down: o.down ?? 0,
       beatAt,
       phaseOf(pos) { if (pos < beats[0]) return (pos - beats[0]) / fP; if (pos >= beats[n - 1]) return n - 1 + (pos - beats[n - 1]) / lP; const j = find(pos); return j + (pos - beats[j]) / (beats[j + 1] - beats[j]); },
       periodAt(pos) { if (pos < beats[0]) return fP; if (pos >= beats[n - 1]) return lP; const j = find(pos); return beats[j + 1] - beats[j]; },
     };
   }
-  function regularGrid(bpm, duration, loop) {
+  function regularGrid(bpm, duration, loop, meter = 4) {
     const P = 60 / bpm, beats = []; for (let t = 0; t < duration - 1e-6; t += P) beats.push(t);
-    return makeGrid(beats, { loop, duration });
+    return makeGrid(beats, { loop, duration, meter, down: 0 });
   }
 
   // Keeps the music's beats on the conductor's beats, the way a player follows a baton:
@@ -387,11 +562,16 @@ const Core = (() => {
       return { rate: grid.periodAt(pos) / this.P * c, error: e };
     }
     // Where to start playing so the music's next beat lands on the conductor's next beat.
+    // Given the conductor's next beat number, it waits for their next 1 and comes in on a bar line.
     // delay > 0 means wait that long, then play from pos.
-    start(now, grid, fromPos = 0) {
-      const ahead = Math.max(0, this.lastBeat + this.P - now);
-      const i = Math.ceil(grid.phaseOf(fromPos) - 1e-6), b = grid.beatAt(i);
-      const r = grid.periodAt(b - 1e-6) / this.P, pos = b - ahead * r;
+    start(now, grid, fromPos = 0, nextNum = null) {
+      let ahead = Math.max(0, this.lastBeat + this.P - now), i = Math.ceil(grid.phaseOf(fromPos) - 1e-6);
+      if (nextNum) {
+        const M = grid.meter || 4, down = grid.down || 0;
+        ahead += ((M - nextNum + 1) % M) * this.P;
+        while ((((i - down) % M) + M) % M !== 0) i++;
+      }
+      const b = grid.beatAt(i), r = grid.periodAt(b - 1e-6) / this.P, pos = b - ahead * r;
       return pos >= fromPos ? { pos, rate: r, delay: 0, beat: i } : { pos: fromPos, rate: r, delay: (fromPos - pos) / r, beat: i };
     }
   }
@@ -448,7 +628,7 @@ const Core = (() => {
     return out.buffer;
   }
   const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
-  return { BeatDetector, TempoTracker, MotionTracker, Median3, faceMask, estimateBPM, onsetEnvelope, tempoFromEnv, trackBeats, makeGrid, regularGrid, Follower, tuneNotes, renderTune, wavBytes, clamp, median };
+  return { BeatDetector, TempoTracker, MotionBlobs, TurnDetector, Candidates, fitPattern, PATTERNS, PATTERN_POINTS, estimateMeter, Median3, estimateBPM, onsetEnvelope, tempoFromEnv, trackBeats, makeGrid, regularGrid, Follower, tuneNotes, renderTune, wavBytes, clamp, median };
 })();
 // CORE END
 if (typeof window === "undefined") { globalThis.Core = Core; } else {
@@ -458,15 +638,14 @@ const stage = $("stage"), video = $("video"), ov = $("ov"), ctx = ov.getContext(
 const MIN_RATE = 0.5, MAX_RATE = 2;
 const TV = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
 const MODEL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
-const FACE_MODEL = "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite";
 const pristine = "<!DOCTYPE html>\n" + document.documentElement.outerHTML;
 
 const au = new Audio();
 au.preload = "auto"; au.preservesPitch = true; au.mozPreservesPitch = true; au.webkitPreservesPitch = true;
 let recBpm = 100, mode = null, stream = null, landmarker = null, running = false;
-let vision = null, files = null, faceFinder = null, follow = "motion", faceBox = null, faceSeen = -1e9;
-const motion = new Core.MotionTracker(), med3 = new Core.Median3();
-let det = new Core.BeatDetector(), tempo = new Core.TempoTracker();
+let vision = null, files = null, follow = "motion", lastNum = null;
+const blobs = new Core.MotionBlobs(), cands = new Core.Candidates();
+let tempo = new Core.TempoTracker();
 let curRate = 1, lastRateSet = 0, lastBeatAt = -1e9, playing = false, userFile = null;
 const beats = [], trail = [], flashes = [];
 
@@ -488,18 +667,35 @@ function loadDefault() {
   $("tempoNote").textContent = "The tune was written at 100 beats per minute, so conducting at 100 plays it at normal speed.";
   $("fileName").textContent = "MP3, WAV or other audio your browser plays. It stays on this device.";
 }
-// Sets the recording's own tempo and finds its beats at that tempo.
+// Sets the recording's own tempo, finds its beats at that tempo, and its time signature and bar lines.
+let foundMeter = 4;
 function setRecBpm(b) {
   b = Core.clamp(b, 30, 240);
+  const force = +$("meter").value || null;
   if (musicEnv) {
     const bt = Core.trackBeats(musicEnv, b);
     if (bt.length >= 4) {
-      grid = Core.makeGrid(bt, { duration: au.duration || bt[bt.length - 1] });
+      const m = Core.estimateMeter(musicEnv, bt, force); if (!force) foundMeter = m.meter;
+      grid = Core.makeGrid(bt, { duration: au.duration || bt[bt.length - 1], meter: m.meter, down: m.down });
       const gaps = bt.slice(1).map((x, i) => x - bt[i]); b = 60 / Core.median(gaps);
-    } else grid = Core.regularGrid(b, au.duration || 600, false);
-  } else grid = Core.regularGrid(b, TUNE_SECONDS, true);
+    } else grid = Core.regularGrid(b, au.duration || 600, false, force || 4);
+  } else { foundMeter = 4; grid = Core.regularGrid(b, TUNE_SECONDS, true, force || 4); }
   recBpm = Math.round(b); $("rbpm").value = recBpm;
+  $("meterAuto").textContent = `As found (${foundMeter}/4)`;
+  setStyle();
 }
+// The beat style and time signature decide what the camera looks for.
+function setStyle() {
+  const style = $("stylePattern").checked ? "pattern" : "bounce", M = grid.meter || 4;
+  if (cands.style !== style || cands.meter !== M) { cands.style = style; cands.meter = M; cands.reset(); }
+  tempo.bar = style === "pattern" ? M : 1;
+  // pattern corners are a little less exact than bounces, so lean on each one a little less
+  follower.gain = style === "pattern" ? 1.4 : 2; follower.trust = style === "pattern" ? 0.6 : 0.85;
+  const shape = { 2: "down, then up", 3: "down, out to the side, then up (a triangle)", 4: "down, in, out, then up (an upside-down T)" }[M];
+  $("patternNote").textContent = style === "pattern" ? `This piece is in ${M}/4, so beat the ${M}-beat pattern: ${shape}. Each corner is a beat, and the bottom of the downstroke is beat 1.` : "Bounce once per beat, down and back up. Beats aren't numbered in this style.";
+  drawCount();
+}
+$("stylePattern").onchange = $("styleBounce").onchange = $("meter").onchange = () => { setRecBpm(recBpm); };
 $("rbpm").addEventListener("change", e => { const b = +e.target.value; if (b >= 30 && b <= 240) setRecBpm(b); else e.target.value = recBpm; });
 $("half").onclick = () => setRecBpm(recBpm / 2);
 $("dbl").onclick = () => setRecBpm(recBpm * 2);
@@ -523,7 +719,7 @@ $("file").addEventListener("change", async e => {
     if (userFile !== f) return;
     if (est) {
       musicEnv = env; setRecBpm(est.bpm);
-      $("tempoNote").textContent = `I found ${grid.beats.length} beats, about ${recBpm} per minute, and the music will put them on your bounces. If it moves at half or double the speed you conduct, press ½× or 2×.`;
+      $("tempoNote").textContent = `I found ${grid.beats.length} beats, about ${recBpm} per minute, in ${grid.meter}/4 time, and the music will put them on your beats. If it moves at half or double the speed you conduct, press ½× or 2×.`;
     } else { setRecBpm(recBpm); $("tempoNote").textContent = "I couldn't find this recording's beats. Type its beats per minute above."; }
     status("Your recording is ready.");
   } catch (err) {
@@ -548,18 +744,22 @@ $("lead").addEventListener("input", () => {
 });
 
 // ----- beats -----
-function onBeat(b, x, y) {
+function onBeat(b, x, y, num) {
   const r = tempo.push(b.t);
-  lastBeatAt = now(); beats.push(b.t); flashes.push({ x, y, t: lastBeatAt });
+  lastBeatAt = now(); beats.push(b.t); flashes.push({ x, y, t: lastBeatAt, num });
+  lastNum = num || null; drawCount();
   if (!r.accepted) return;
   follower.beat(b.t, r.bpm, r.next);
-  if (!playing) { // come in so the music's next beat lands on the next bounce
-    const st = follower.start(now() + lead(), grid, au.currentTime || 0);
+  if (!playing) { // come in so the music's next beat lands on the next beat, or on a bar line when beats are numbered
+    const M = grid.meter || 4, nextNum = lastNum ? (lastNum % M) + 1 : null;
+    const st = follower.start(now() + lead(), grid, au.currentTime || 0, nextNum);
+    if (st.delay > 0.3) mstate(nextNum ? "Coming in on your next 1" : "Coming in");
     curRate = Core.clamp(st.rate, MIN_RATE, MAX_RATE);
     try { au.currentTime = st.pos; } catch (e) {}
-    au.playbackRate = curRate; playing = true; lastPhase = null; mstate("Playing"); status("");
+    au.playbackRate = curRate; playing = true; lastPhase = null; if (st.delay <= 0.3) mstate("Playing"); status("");
     const go = () => {
       if (!playing) return;
+      mstate("Playing");
       const p = au.play();
       if (p && p.catch) p.catch(() => { playing = false; status("The browser blocked playback. Press Start again to allow sound.", true); });
     };
@@ -606,11 +806,10 @@ function draw(t) {
     ctx.strokeStyle = `rgba(255,255,255,${0.85 * (1 - age)})`; ctx.lineWidth = Math.max(1, W / 140 * (1 - age));
     ctx.beginPath(); ctx.moveTo(a.x * W, a.y * H); ctx.lineTo(b.x * W, b.y * H); ctx.stroke();
   }
-  if (mode === "camera" && follow === "motion" && faceBox) { // show the ignored area
-    ctx.setLineDash([W / 60, W / 90]); ctx.strokeStyle = "rgba(255,255,255,.45)"; ctx.lineWidth = Math.max(1, W / 300);
-    ctx.strokeRect((1 - faceBox.x1) * W, faceBox.y0 * H, (faceBox.x1 - faceBox.x0) * W, (faceBox.y1 - faceBox.y0) * H); ctx.setLineDash([]);
-    ctx.fillStyle = "rgba(255,255,255,.6)"; ctx.font = `${Math.round(W / 45)}px Inter, sans-serif`; ctx.fillText("ignored", (1 - faceBox.x1) * W + 6, faceBox.y0 * H + W / 35);
+  if (mode === "camera" && follow === "motion") for (const tr of cands.tracks) if (tr !== cands.chosen && t - tr.last < 0.3) { // other moving things, not followed
+    ctx.fillStyle = "rgba(255,255,255,.35)"; ctx.beginPath(); ctx.arc(tr.x * W, tr.y * H, W / 130, 0, 7); ctx.fill();
   }
+  drawPattern(W, H, t);
   const last = trail[trail.length - 1];
   if (last) { ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(last.x * W, last.y * H, W / 70, 0, 7); ctx.fill(); }
   while (flashes.length && t - flashes[0].t > 0.5) flashes.shift();
@@ -618,18 +817,40 @@ function draw(t) {
     const k = (t - f.t) / 0.5;
     ctx.strokeStyle = `rgba(0,184,169,${1 - k})`; ctx.lineWidth = W / 90;
     ctx.beginPath(); ctx.arc(f.x * W, f.y * H, W / 40 + k * W / 10, 0, 7); ctx.stroke();
+    if (f.num) { ctx.fillStyle = `rgba(255,255,255,${1 - k})`; ctx.font = `650 ${Math.round(W / 16)}px Outfit, sans-serif`; ctx.textAlign = "center"; ctx.fillText(f.num, f.x * W, f.y * H - W / 22 - k * W / 14); ctx.textAlign = "start"; }
   }
   if (flashes.length && t - flashes[flashes.length - 1].t < 0.12) { ctx.fillStyle = "rgba(0,184,169,.18)"; ctx.fillRect(0, 0, W, H); }
 }
-function feed(t, x, y, scale) {
-  trail.push({ t, x, y });
-  const b = det.push(t, y, scale);
-  if (b) onBeat(b, x, b.y);
+// The pattern this piece wants, drawn small in the corner, with the latest beat lit.
+function drawPattern(W, H, t) {
+  if (!cands || cands.style !== "pattern") return;
+  const M = grid.meter || 4, P = Core.PATTERN_POINTS[M], size = Math.min(W, H) * 0.22, x0 = W - size - W * 0.04, y0 = H - size - H * 0.05;
+  ctx.strokeStyle = "rgba(255,255,255,.55)"; ctx.lineWidth = Math.max(1.5, W / 260); ctx.beginPath();
+  P.forEach((p, i) => { const q = P[(i + 1) % M]; ctx.moveTo(x0 + p[0] * size, y0 + p[1] * size); ctx.lineTo(x0 + q[0] * size, y0 + q[1] * size); }); ctx.stroke();
+  ctx.font = `600 ${Math.round(size / 5)}px Inter, sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  P.forEach((p, i) => {
+    const on = lastNum === i + 1 && t - lastBeatAt < 0.6, cx = x0 + p[0] * size, cy = y0 + p[1] * size;
+    ctx.fillStyle = on ? "#00b8a9" : "rgba(0,0,0,.55)"; ctx.beginPath(); ctx.arc(cx, cy, size / 7, 0, 7); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.fillText(i + 1, cx, cy + 1);
+  });
+  ctx.textAlign = "start"; ctx.textBaseline = "alphabetic";
+}
+// Beat numbers under the tempo, with the latest one lit.
+function drawCount() {
+  const M = grid.meter || 4, el = $("count");
+  if (!cands || cands.style !== "pattern") { el.textContent = ""; return; }
+  el.innerHTML = Array.from({ length: M }, (_, i) => `<span class="${lastNum === i + 1 ? "on" : ""}">${i + 1}</span>`).join("");
+}
+// Positions of moving things come in here (from the camera, the hand model or a finger), and beats go out.
+function feed(t, pts) {
+  const out = cands.push(t, pts);
+  if (out.chosen && t - out.chosen.last < 0.05) trail.push({ t, x: out.chosen.x, y: out.chosen.y });
+  for (const b of out.beats) onBeat(b, b.x, b.y, b.num);
 }
 
 // ----- starting and stopping -----
 function begin(m) {
-  mode = m; running = true; det = new Core.BeatDetector(); tempo.reset(); trail.length = 0;
+  mode = m; running = true; cands.reset(); tempo.reset(); trail.length = 0; lastNum = null; drawCount();
   $("stop").hidden = false; $("startCam").hidden = m === "camera"; $("startFinger").hidden = m === "finger";
   requestAnimationFrame(tick);
 }
@@ -660,23 +881,19 @@ $("startCam").onclick = async () => {
   video.srcObject = stream; await video.play().catch(() => {});
   if (video.videoWidth) stage.style.aspectRatio = video.videoWidth + "/" + video.videoHeight;
   const useHand = $("followHand").checked;
-  status(useHand ? "Loading hand tracking…" : "Loading face finding, so your face is ignored…");
-  try {
-    if (!vision) { vision = await import(TV + "/vision_bundle.mjs"); files = await vision.FilesetResolver.forVisionTasks(TV + "/wasm"); }
-    if (useHand && !landmarker) {
-      const make = delegate => vision.HandLandmarker.createFromOptions(files, { baseOptions: { modelAssetPath: MODEL, delegate }, runningMode: "VIDEO", numHands: 1, minHandDetectionConfidence: 0.4, minTrackingConfidence: 0.4 });
-      landmarker = await make("GPU").catch(() => make("CPU"));
-    }
-    if (!useHand && !faceFinder) {
-      const make = delegate => vision.FaceDetector.createFromOptions(files, { baseOptions: { modelAssetPath: FACE_MODEL, delegate }, runningMode: "VIDEO", minDetectionConfidence: 0.5 });
-      faceFinder = await make("GPU").catch(() => make("CPU")).catch(() => null);
-    }
-  } catch (err) {
-    if (useHand) { status("Hand tracking couldn't load. It needs an internet connection the first time. Try Follow any movement, or your finger or mouse.", true); stopAll(); return; }
+  if (useHand) {
+    status("Loading hand tracking…");
+    try {
+      if (!vision) { vision = await import(TV + "/vision_bundle.mjs"); files = await vision.FilesetResolver.forVisionTasks(TV + "/wasm"); }
+      if (!landmarker) {
+        const make = delegate => vision.HandLandmarker.createFromOptions(files, { baseOptions: { modelAssetPath: MODEL, delegate }, runningMode: "VIDEO", numHands: 1, minHandDetectionConfidence: 0.4, minTrackingConfidence: 0.4 });
+        landmarker = await make("GPU").catch(() => make("CPU"));
+      }
+    } catch (err) { status("Hand tracking couldn't load. It needs an internet connection the first time. Try following what traces the pattern instead.", true); stopAll(); return; }
   }
-  follow = useHand ? "hand" : "motion"; motion.reset(); med3.reset(); faceBox = null; faceSeen = -1e9;
+  follow = useHand ? "hand" : "motion"; blobs.reset();
   $("hint").hidden = true;
-  status(follow === "hand" ? "Raise one hand and start beating." : faceFinder ? "Start beating. Movement around your face is ignored." : "Start beating. Face finding didn't load, so keep your head still.", !faceFinder && follow === "motion");
+  status(cands.style === "pattern" ? `Beat the ${grid.meter}-beat pattern shown in the corner. After a bar, I'll know which moving thing is conducting.` : "Bounce once per beat.");
   begin("camera"); camLoop();
 };
 let lastTs = 0, seen = 0, frameNo = 0;
@@ -695,29 +912,15 @@ function camLoop() {
     if (mode !== "camera") return;
     if (video.readyState >= 2) {
       const ts = Math.max(lastTs + 1, performance.now()); lastTs = ts; frameNo++;
-      if (follow === "hand") {
+      if (follow === "hand") { // the tip of the index finger
         const res = landmarker.detectForVideo(video, ts), lm = res.landmarks && res.landmarks[0];
-        if (lm) {
-          seen = ts;
-          const ids = [0, 5, 9, 13, 17]; let x = 0, y = 0; for (const i of ids) { x += lm[i].x; y += lm[i].y; } x /= 5; y /= 5;
-          const ar = (video.videoWidth || 4) / (video.videoHeight || 3);
-          const scale = Math.hypot((lm[9].x - lm[0].x) * ar, lm[9].y - lm[0].y);
-          feed(ts / 1000, 1 - x, y, Math.max(0.05, scale));
-        } else if (ts - seen > 1500 && running) mstate(playing ? "Playing" : "Can't see a hand");
+        if (lm) { seen = ts; feed(ts / 1000, [{ x: 1 - lm[8].x, y: lm[8].y, area: 0.01 }]); }
+        else if (ts - seen > 1500 && running && !playing) mstate("Can't see a hand");
       } else {
-        const fr = grayFrame();
-        if (faceFinder && frameNo % 4 === 0) {
-          const det = faceFinder.detectForVideo(video, ts).detections || [];
-          if (det.length) { // the biggest face is yours
-            const big = det.reduce((a, b) => (b.boundingBox.width > a.boundingBox.width ? b : a));
-            faceBox = Core.faceMask(big.boundingBox, fr.vw, fr.vh); faceSeen = ts;
-          } else if (ts - faceSeen > 2000) faceBox = null;
-        }
-        const m = motion.push(fr.g, fr.w, fr.h, faceBox);
-        const p = m && med3.push(ts / 1000, 1 - m.x, m.y);
-        if (m) seen = ts;
-        if (p) feed(p.t - 0.02, p.x, p.y, 0.1); // movement between two frames happened about half a frame earlier
-        else if (ts - seen > 2500 && running && !playing) mstate("Waiting for movement");
+        const fr = grayFrame(), found = blobs.push(fr.g, fr.w, fr.h).map(b => ({ ...b, x: 1 - b.x })); // mirrored, as on screen
+        if (found.length) seen = ts;
+        feed(ts / 1000, found);
+        if (ts - seen > 2500 && running && !playing) mstate("Waiting for movement");
       }
     }
     if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(step); else requestAnimationFrame(step);
@@ -730,8 +933,8 @@ $("startFinger").onclick = () => {
   if (mode) stopAll();
   stage.style.aspectRatio = "";
   $("hint").hidden = false;
-  $("hint").firstElementChild.innerHTML = "<b>Conduct here</b>Drag your finger, or move the mouse, down and back up in this box once per beat.";
-  status("Move down and up in the dark box, once per beat.");
+  $("hint").firstElementChild.innerHTML = cands.style === "pattern" ? "<b>Conduct here</b>Trace the pattern shown in the corner with your finger or the mouse, with a small stop at each corner." : "<b>Conduct here</b>Drag your finger, or move the mouse, down and back up in this box once per beat.";
+  status(cands.style === "pattern" ? "Trace the pattern in the dark box." : "Move down and up in the dark box, once per beat.");
   begin("finger");
 };
 stage.addEventListener("pointermove", e => {
@@ -740,7 +943,7 @@ stage.addEventListener("pointermove", e => {
   const r = stage.getBoundingClientRect();
   const pts = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
   const t = now(); // coalesced points keep their spacing, measured back from now
-  for (const p of (pts.length ? pts : [e])) feed(t - Math.max(0, (e.timeStamp - p.timeStamp) / 1000), (p.clientX - r.left) / r.width, (p.clientY - r.top) / r.height, 0.22);
+  for (const p of (pts.length ? pts : [e])) feed(t - Math.max(0, (e.timeStamp - p.timeStamp) / 1000), [{ x: (p.clientX - r.left) / r.width, y: (p.clientY - r.top) / r.height, area: 0.01 }]);
 });
 stage.addEventListener("pointerdown", e => { if (mode === "finger") { $("hint").hidden = true; stage.setPointerCapture?.(e.pointerId); } });
 
