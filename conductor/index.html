@@ -463,7 +463,7 @@ const Core = (() => {
   // Gravity tells which way is up, so the direction of each stroke can number the beats.
   class SensorBeats {
     constructor(o = {}) { this.leak = o.leak ?? 1.5; this.dip = o.dip ?? 0.55; this.turnCos = Math.cos((o.turnDeg ?? 55) * Math.PI / 180); this.vmin = o.vmin ?? 0.12; this.minInterval = o.minInterval ?? 0.18; this.tau = o.tau ?? 0.015; this.lag = o.lag ?? 0.035; this.method = o.method ?? "jolt"; this.merge = o.merge ?? 0.22; this.floor = o.floor ?? 2.5; this.rel = o.rel ?? 0.4; this.reset(); }
-    reset() { this.beatTimes = []; this.held = null; this.heights = []; this.inPeak = false; this.rearmed = true; this.pk = null; this.force = 0; this.q = null; this.world = false; this.speed = 0; this.t = null; this.g = null; this.a = [0, 0, 0]; this.v = [0, 0, 0]; this.peak = 0; this.dir = null; this.min = Infinity; this.minT = 0; this.last = -1e9; this.cov = [1e-4, 0, 0, 1e-4, 0, 1e-4]; this.axis = null; }
+    reset() { this.maxForce = 0; this.thr = 0; this.beatTimes = []; this.held = null; this.heights = []; this.inPeak = false; this.rearmed = true; this.pk = null; this.force = 0; this.q = null; this.world = false; this.speed = 0; this.t = null; this.g = null; this.a = [0, 0, 0]; this.v = [0, 0, 0]; this.peak = 0; this.dir = null; this.min = Infinity; this.minT = 0; this.last = -1e9; this.cov = [1e-4, 0, 0, 1e-4, 0, 1e-4]; this.axis = null; }
     push(t, acc, inc, rr) {
       const dt = this.t === null ? 0.016 : Math.min(0.1, Math.max(0.001, t - this.t)); this.t = t;
       if (inc) { if (!this.g) this.g = [...inc]; const k = 1 - Math.exp(-dt / 2); for (let i = 0; i < 3; i++) this.g[i] += k * (inc[i] - this.g[i]); }
@@ -479,9 +479,12 @@ const Core = (() => {
           if (a > 1e-9) { const sn = Math.sin(a / 2) / (a / dt); this.q = qNorm(qMul(this.q, [Math.cos(a / 2), w[0] * sn, w[1] * sn, w[2] * sn])); }
           if (gd) { const up = qRot(this.q, norm(gd)), e = cross(up, [0, 0, 1]), el = Math.hypot(...e); // nudge toward true up
             if (el > 1e-6) { const ang = Math.min(Math.asin(Math.min(1, el)), 2.5 * dt), sn = Math.sin(ang / 2) / el; this.q = qNorm(qMul([Math.cos(ang / 2), e[0] * sn, e[1] * sn, e[2] * sn], this.q)); } }
-          lin = qRot(this.q, lin); this.world = true;
+          const lw = qRot(this.q, lin);
+          if (lw.every(Number.isFinite)) { lin = lw; this.world = true; } else { this.q = null; this.world = false; } // a bad reading must not spoil the rest
         }
       }
+      if (!lin.every(Number.isFinite)) return null;
+      if (!this.a.every(Number.isFinite) || !this.v.every(Number.isFinite)) { this.a = [0, 0, 0]; this.v = [0, 0, 0]; }
       const ka = 1 - Math.exp(-dt / this.tau), keep = Math.exp(-dt / this.leak);
       for (let i = 0; i < 3; i++) { this.a[i] += ka * (lin[i] - this.a[i]); this.v[i] = (this.v[i] + this.a[i] * dt) * keep; }
       const sp = Math.hypot(...this.v); this.speed = sp;
@@ -505,7 +508,8 @@ const Core = (() => {
     // is being pushed, with a threshold that adapts to how hard you conduct.
     jolt(t) {
       const m = Math.hypot(...this.a); this.force = m;
-      const typical = this.heights.length ? median(this.heights) : 0, thr = Math.max(this.floor, this.rel * typical);
+      const typical = this.heights.length ? median(this.heights) : 0, thr = Math.max(this.floor, this.rel * typical); this.thr = thr;
+      this.maxForce = Math.max(this.maxForce * Math.exp(-0.016 / 2), m || 0); // for the on-screen readout
       // a corner can give two bumps close together (stopping, then starting off), so a peak waits a moment
       // and gives way to a bigger one that comes soon after; and beats can't come much faster than the recent beats
       const gaps = this.beatTimes.slice(1).map((x, i) => x - this.beatTimes[i]), minGap = Math.max(this.minInterval, gaps.length >= 2 ? 0.5 * median(gaps) : 0);
@@ -913,9 +917,9 @@ function draw(t) {
     const fs = Math.round(Math.max(13, W / 40)), x = W * 0.04, y = H * 0.62;
     ctx.fillStyle = "rgba(255,255,255,.85)"; ctx.font = `${fs}px Inter, sans-serif`;
     const si = sensorInfo;
-    const lines = si ? [`Motion readings: ${si.rate} a second${si.gyro ? ", with gyroscope" : ", no gyroscope"}`, `Beats found: ${sensorBeatCount}`] : ["Waiting for motion readings…"];
+    const lines = si ? [`Motion readings: ${si.rate} a second${si.gyro ? ", with gyroscope" : ", no gyroscope"}${si.acc ? "" : ", no plain acceleration"}`, si.nan ? "Readings can't be used (not a number)" : `Strongest jolt lately: ${si.force.toFixed(1)}, a beat needs ${si.thr.toFixed(1)}`, `Beats found: ${sensorBeatCount}`] : ["Waiting for motion readings…"];
     lines.forEach((l, i) => ctx.fillText(l, x, y + i * fs * 1.5));
-    if (si) { const bw = W * 0.4, sp = Math.min(1, si.speed / 1.5); ctx.fillStyle = "rgba(255,255,255,.2)"; ctx.fillRect(x, y + fs * 2.2, bw, fs * 0.6); ctx.fillStyle = "#00b8a9"; ctx.fillRect(x, y + fs * 2.2, bw * sp, fs * 0.6); ctx.fillStyle = "rgba(255,255,255,.85)"; ctx.fillText("Phone speed", x + bw + 10, y + fs * 2.75); }
+
   }
   const last = trail[trail.length - 1];
   if (last) { ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(last.x * W, last.y * H, W / 70, 0, 7); ctx.fill(); }
@@ -1052,7 +1056,7 @@ function onMotion(e) {
   const r2 = x => x === null || x === undefined ? null : Math.round(x * 100) / 100;
   rawMotion.push([Math.round(t * 1000), ...(acc || [null, null, null]).map(r2), ...(inc || [null, null, null]).map(r2), ...(rr ? [rr.alpha, rr.beta, rr.gamma] : [null, null, null]).map(r2)]);
   while (rawMotion.length && t * 1000 - rawMotion[0][0] > 10000) rawMotion.shift();
-  sensorInfo = { rate: sensorLog.length, speed: sensor.speed, gyro: !!rr, acc: !!acc };
+  sensorInfo = { rate: sensorLog.length, speed: sensor.speed, gyro: !!rr, acc: !!acc, force: sensor.maxForce, thr: sensor.thr, nan: !isFinite(sensor.force) };
   if (!b) return;
   sensorBeatCount++;
   const M = grid.meter || 4;
