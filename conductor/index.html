@@ -209,7 +209,7 @@ const Core = (() => {
       this.bar = o.bar ?? 1; this.alpha = o.alpha ?? 0.75; this.calm = o.calm ?? 0.3; this.trend = o.trend ?? 0.6; this.maxBpm = o.maxBpm ?? 260; this.resetGap = o.resetGap ?? 2.2;
       this.reset();
     }
-    reset() { this.last = null; this.gaps = []; this.bpm = null; this.pending = null; this.splitLast = false; this.next = null; this.lastDev = null; }
+    reset() { this.raw = []; this.last = null; this.gaps = []; this.bpm = null; this.pending = null; this.splitLast = false; this.next = null; this.lastDev = null; }
     accept(gap, extra = {}) {
       this.gaps.push(gap); if (this.gaps.length > 6) this.gaps.shift();
       const g = this.gaps, n = g.length;
@@ -232,7 +232,8 @@ const Core = (() => {
       return { bpm: this.bpm, next: this.next, accepted: true, ...extra };
     }
     push(t) {
-      if (this.last === null) { this.last = t; return { bpm: this.bpm, accepted: false }; }
+      if (this.last === null) { this.last = t; this.raw = [t]; return { bpm: this.bpm, accepted: false }; }
+      this.raw.push(t); if (this.raw.length > 6) this.raw.shift();
       const prevLast = this.last, dt = t - this.last; this.last = t;
       if (dt > this.resetGap) { this.gaps = []; this.pending = null; return { bpm: this.bpm, accepted: false, restart: true }; }
       if (60 / dt > this.maxBpm) return { bpm: this.bpm, accepted: false };
@@ -241,7 +242,11 @@ const Core = (() => {
       const afterExtra = this.sawExtra; this.sawExtra = false;
       if (ratio > (afterExtra ? 1.4 : 1.75) && ratio < 2.3 && !this.splitLast) { this.splitLast = true; this.pending = null; return this.accept(dt / 2, { missed: true }); } // a beat went unseen
       this.splitLast = false;
-      if (ratio < 0.55) { this.last = prevLast; this.sawExtra = true; return { bpm: this.bpm, accepted: false, extra: true }; } // far too soon: an extra jolt, so measure the next gap from the last real beat
+      if (ratio < 0.55) {
+        // Several short gaps in a row, all about the same, mean the conductor really sped up a lot, not extra jolts.
+        const r = this.raw, n = r.length, g3 = n >= 4 ? [r[n - 1] - r[n - 2], r[n - 2] - r[n - 3], r[n - 3] - r[n - 4]] : null;
+        if (g3 && Math.max(...g3) / Math.min(...g3) < 1.35 && Math.max(...g3) < 0.65 * 60 / this.bpm) { const m = (g3[0] + g3[1] + g3[2]) / 3; this.gaps = [m]; this.bpm = 60 / m; this.sawExtra = false; return this.accept(m, { jump: true }); }
+        this.last = prevLast; this.sawExtra = true; return { bpm: this.bpm, accepted: false, extra: true }; } // far too soon: an extra jolt, so measure the next gap from the last real beat
       if (ratio > 1.75) { // far off: believe it only if the next gap agrees
         if (this.pending && Math.abs(Math.log(dt / this.pending)) < 0.25) { const p = this.pending; this.pending = null; this.gaps = [p]; this.bpm = 60 / p; return this.accept(dt, { jump: true }); }
         this.pending = dt; return { bpm: this.bpm, accepted: false };
@@ -391,7 +396,7 @@ const Core = (() => {
 
   // Follows every moving thing at once, works out which one is beating time in the pattern, and passes on its beats.
   class Candidates {
-    constructor(o = {}) { this.style = o.style ?? "pattern"; this.meter = o.meter ?? 4; this.maxTracks = o.maxTracks ?? 6; this.join = o.join ?? 0.2; this.window = o.window ?? 5; this.minScore = o.minScore ?? 0.004; this.minFit = o.minFit ?? 0.6; this.minWorst = o.minWorst ?? 0.35; this.minAmp = o.minAmp ?? 0.06; this.looseAmp = o.looseAmp ?? 0.15; this.looseReg = o.looseReg ?? 0.45; this.reset(); }
+    constructor(o = {}) { this.style = o.style ?? "pattern"; this.meter = o.meter ?? 4; this.maxTracks = o.maxTracks ?? 6; this.join = o.join ?? 0.32; this.newArea = o.newArea ?? 0.0025; this.window = o.window ?? 5; this.minScore = o.minScore ?? 0.004; this.minFit = o.minFit ?? 0.6; this.minWorst = o.minWorst ?? 0.35; this.minAmp = o.minAmp ?? 0.06; this.looseAmp = o.looseAmp ?? 0.25; this.looseReg = o.looseReg ?? 0.45; this.reset(); }
     reset() { this.tracks = []; this.chosen = null; this.nextId = 1; this.lastEmit = -1e9; }
     detector() { return this.style === "pattern" ? new TurnDetector() : new BeatDetector(); }
     score(tr, now) {
@@ -418,12 +423,18 @@ const Core = (() => {
       for (const b of bl) { const m = merged.find(o => Math.hypot(o.x - b.x, o.y - b.y) < 0.08); if (m) { const A = m.area + b.area; m.x = (m.x * m.area + b.x * b.area) / A; m.y = (m.y * m.area + b.y * b.area) / A; m.area = A; } else merged.push({ ...b }); }
       const used = new Set(), order = [...this.tracks].sort((a, b) => (b === this.chosen) - (a === this.chosen) || b.score - a.score);
       for (const tr of order) {
-        let bi = -1, bd = this.join;
-        merged.forEach((b, i) => { if (used.has(i)) return; const dd = Math.hypot(b.x - tr.x, b.y - tr.y); if (dd < bd) { bd = dd; bi = i; } });
+        // a hand close to the camera can move a fifth of the picture between frames, so look where it was heading,
+        // and prefer a moving thing of about the same size
+        const dt = Math.min(0.15, t - tr.last), mx = clamp((tr.vx || 0) * dt * 0.6, -0.12, 0.12), my = clamp((tr.vy || 0) * dt * 0.6, -0.12, 0.12), px = tr.x + mx, py = tr.y + my;
+        let bi = -1, bc = Infinity;
+        merged.forEach((b, i) => {
+          if (used.has(i)) return; const dd = Math.min(Math.hypot(b.x - px, b.y - py), Math.hypot(b.x - tr.x, b.y - tr.y)); if (dd > this.join) return;
+          const cost = dd / this.join + 0.35 * Math.abs(Math.log((b.area + 0.002) / ((tr.area || b.area) + 0.002))); if (cost < bc && cost < 1.6) { bc = cost; bi = i; }
+        });
         if (bi >= 0) { used.add(bi); this.update(tr, t, merged[bi]); }
       }
       merged.forEach((b, i) => {
-        if (used.has(i)) return;
+        if (used.has(i) || b.area < this.newArea) return; // specks of flicker don't start a new track
         if (this.tracks.length >= this.maxTracks) { // make room by dropping the weakest track that isn't the chosen one
           const weak = this.tracks.filter(x => x !== this.chosen && t - x.born > 1).sort((a, c) => a.score - c.score)[0];
           if (!weak) return; this.tracks.splice(this.tracks.indexOf(weak), 1);
@@ -456,6 +467,8 @@ const Core = (() => {
       return Math.hypot(q(xs), q(ys));
     }
     update(tr, t, b) {
+      if (tr.last < t && t - tr.last < 0.2) { const k = 0.5, d = t - tr.last; tr.vx = (1 - k) * (tr.vx || 0) + k * (b.x - tr.x) / d; tr.vy = (1 - k) * (tr.vy || 0) + k * (b.y - tr.y) / d; }
+      tr.area = tr.area ? 0.7 * tr.area + 0.3 * b.area : b.area;
       tr.x = b.x; tr.y = b.y; tr.last = t;
       (tr.path ||= []).push([t, b.x, b.y]); while (tr.path.length && t - tr.path[0][0] > 3) tr.path.shift();
       const p = tr.med.push(t, b.x, b.y); if (!p) return;
@@ -780,7 +793,8 @@ if (typeof window === "undefined") { globalThis.Core = Core; } else {
 
 const $ = id => document.getElementById(id);
 const stage = $("stage"), video = $("video"), ov = $("ov"), ctx = ov.getContext("2d");
-const MIN_RATE = 0.5, MAX_RATE = 2;
+const MIN_RATE = 0.5, MAX_RATE_REC = 2, MAX_RATE_TUNE = 3; // the built-in tune is played note by note, so it can go faster than a recording
+let MAX_RATE = MAX_RATE_REC;
 const TV = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
 const MODEL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
 const pristine = "<!DOCTYPE html>\n" + document.documentElement.outerHTML;
@@ -875,7 +889,7 @@ const musicBeats = [];
 function loadDefault() {
   userFile = null; musicEnv = null;
   const sr = 22050, tune = Core.renderTune(sr, 100), wav = Core.wavBytes(tune, sr);
-  tuneScale = tune.scale; useSynth = synth.supported;
+  tuneScale = tune.scale; useSynth = synth.supported; MAX_RATE = useSynth ? MAX_RATE_TUNE : MAX_RATE_REC;
   au.src = URL.createObjectURL(new Blob([wav], { type: "audio/wav" }));
   au.loop = true; setRecBpm(100);
   $("tempoNote").textContent = "The tune was written at 100 beats per minute, so conducting at 100 plays it at normal speed.";
@@ -916,7 +930,7 @@ $("dbl").onclick = () => setRecBpm(recBpm * 2);
 $("srcDefault").onchange = () => { stopMusic(); loadDefault(); status("Ode to Joy is ready."); };
 $("file").addEventListener("change", async e => {
   const f = e.target.files[0]; if (!f) return;
-  stopMusic(); userFile = f; musicEnv = null; useSynth = false; $("srcDefault").checked = false;
+  stopMusic(); userFile = f; musicEnv = null; useSynth = false; MAX_RATE = MAX_RATE_REC; $("srcDefault").checked = false;
   au.src = URL.createObjectURL(f); au.loop = false;
   $("fileName").textContent = "Loaded: " + f.name;
   $("tempoNote").textContent = "Finding the beats in the recording…";
@@ -1015,7 +1029,7 @@ function tick() {
     if (lastPhase !== null && Math.floor(ph) !== Math.floor(lastPhase) && ph > lastPhase) musicBeats.push(t - (ph - Math.floor(ph)) * grid.periodAt(pos) / (au.playbackRate || 1));
     lastPhase = ph;
     const raw = tempo.bpm / recBpm;
-    if (raw > MAX_RATE) status("That's more than double the recording's speed, so the music is at its fastest.", true);
+    if (raw > MAX_RATE) status(useSynth ? "That's three times the tune's speed, so the music is at its fastest." : "That's more than double the recording's speed, so the music is at its fastest.", true);
     else if (raw < MIN_RATE) status("That's under half the recording's speed, so the music is at its slowest.", true);
     const wait = Math.max(2.5, tempo.bpm ? 3 * 60 / tempo.bpm : 2.5);
     if ($("pauseOnStop").checked && t - lastBeatAt > wait) { au.pause(); playing = false; tempo.reset(); follower.reset(); mstate("Paused"); status("Paused. Start beating again to carry on."); }
