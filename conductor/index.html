@@ -184,31 +184,48 @@ const Core = (() => {
     }
   }
 
-  // Turns beat times into a smoothed tempo.
+  // Turns beat times into a tempo that reacts within a beat, like a player watching the baton.
+  // It also predicts the next gap from the trend, so a speed-up or slow-down is followed as it happens.
   class TempoTracker {
     constructor(o = {}) {
-      this.alpha = o.alpha ?? 0.4; this.maxBpm = o.maxBpm ?? 260; this.resetGap = o.resetGap ?? 2.2; this.ratio = o.ratio ?? 1.6;
+      this.alpha = o.alpha ?? 0.75; this.calm = o.calm ?? 0.3; this.trend = o.trend ?? 0.6; this.maxBpm = o.maxBpm ?? 260; this.resetGap = o.resetGap ?? 2.2;
       this.reset();
     }
-    reset() { this.last = null; this.raw = []; this.bpm = null; this.pending = null; }
+    reset() { this.last = null; this.gaps = []; this.bpm = null; this.pending = null; this.splitLast = false; this.next = null; this.lastDev = null; }
+    accept(gap, extra = {}) {
+      this.gaps.push(gap); if (this.gaps.length > 6) this.gaps.shift();
+      const g = this.gaps, n = g.length;
+      // Gaps that keep moving one way, or jump a lot, are a real change: follow them closely.
+      // Gaps that wobble back and forth are a shaky hand: smooth them out.
+      const prev = n === 1 ? gap : 60 / this.bpm, dev = gap - prev, same = this.lastDev !== null && Math.sign(dev) === Math.sign(this.lastDev);
+      const a = n === 1 ? 1 : ((same && Math.abs(dev) > 0.04 * prev) || Math.abs(dev) > 0.15 * prev) ? this.alpha : this.calm;
+      this.lastDev = n === 1 ? null : dev;
+      const smooth = prev + a * dev;
+      this.bpm = 60 / smooth;
+      let next = smooth;
+      if (n >= 3) { // keep going the way the last gaps were going
+        const slope = ((g[n - 1] - g[n - 2]) + (g[n - 2] - g[n - 3])) / 2;
+        const d1 = g[n - 1] - g[n - 2], d2 = g[n - 2] - g[n - 3];
+        if (Math.sign(d1) === Math.sign(d2) && Math.min(Math.abs(d1), Math.abs(d2)) > 0.03 * smooth) next = smooth + this.trend * slope;
+      }
+      this.next = clamp(next, smooth * 0.8, smooth * 1.25);
+      return { bpm: this.bpm, next: this.next, accepted: true, ...extra };
+    }
     push(t) {
       if (this.last === null) { this.last = t; return { bpm: this.bpm, accepted: false }; }
       const dt = t - this.last; this.last = t;
-      if (dt > this.resetGap) { this.raw = []; this.pending = null; return { bpm: this.bpm, accepted: false, restart: true }; }
-      const b = 60 / dt;
-      if (b > this.maxBpm) return { bpm: this.bpm, accepted: false };
-      if (!this.raw.length) { this.raw = [b]; this.bpm = b; return { bpm: b, accepted: true }; }
-      if (b > this.bpm * this.ratio || b < this.bpm / this.ratio) {
-        if (this.pending && Math.abs(Math.log(b / this.pending)) < 0.25) {
-          this.raw = [this.pending, b]; this.bpm = (this.pending + b) / 2; this.pending = null;
-          return { bpm: this.bpm, accepted: true, jump: true };
-        }
-        this.pending = b; return { bpm: this.bpm, accepted: false };
+      if (dt > this.resetGap) { this.gaps = []; this.pending = null; return { bpm: this.bpm, accepted: false, restart: true }; }
+      if (60 / dt > this.maxBpm) return { bpm: this.bpm, accepted: false };
+      if (!this.gaps.length) return this.accept(dt);
+      const ratio = dt * this.bpm / 60; // this gap in current beats
+      if (ratio > 1.75 && ratio < 2.3 && !this.splitLast) { this.splitLast = true; this.pending = null; return this.accept(dt / 2, { missed: true }); } // a beat went unseen
+      this.splitLast = false;
+      if (ratio < 0.55 || ratio > 1.75) { // far off: believe it only if the next gap agrees
+        if (this.pending && Math.abs(Math.log(dt / this.pending)) < 0.25) { const p = this.pending; this.pending = null; this.gaps = [p]; this.bpm = 60 / p; return this.accept(dt, { jump: true }); }
+        this.pending = dt; return { bpm: this.bpm, accepted: false };
       }
       this.pending = null;
-      this.raw.push(b); if (this.raw.length > 4) this.raw.shift();
-      this.bpm += this.alpha * (median(this.raw) - this.bpm);
-      return { bpm: this.bpm, accepted: true };
+      return this.accept(dt);
     }
   }
 
@@ -296,9 +313,14 @@ const Core = (() => {
   // Keeps the music's beats on the conductor's beats, the way a player follows a baton:
   // it predicts where the next beat falls and leans the speed so the music arrives there.
   class Follower {
-    constructor(o = {}) { this.gain = o.gain ?? 1.6; this.minC = o.minC ?? 0.6; this.maxC = o.maxC ?? 1.55; this.wait = o.wait ?? 1.15; this.reset(); }
+    constructor(o = {}) { this.gain = o.gain ?? 2; this.minC = o.minC ?? 0.5; this.maxC = o.maxC ?? 1.8; this.wait = o.wait ?? 1.15; this.trust = o.trust ?? 0.85; this.reset(); }
     reset() { this.lastBeat = null; this.P = null; }
-    beat(t, bpm) { this.lastBeat = t; this.P = 60 / bpm; }
+    beat(t, bpm, next) {
+      // Trust each bounce mostly, but not fully, so a shaky hand doesn't shake the music.
+      if (this.lastBeat !== null) { const pred = this.lastBeat + this.P, d = t - pred; this.lastBeat = Math.abs(d) < 0.5 * this.P ? pred + this.trust * d : t; }
+      else this.lastBeat = t;
+      this.P = next || 60 / bpm;
+    }
     ready() { return this.lastBeat !== null; }
     conductorPhase(now) { return Math.min((now - this.lastBeat) / this.P, this.wait); }
     error(now, grid, pos) { const e = grid.phaseOf(pos) - this.conductorPhase(now); return e - Math.round(e); }
@@ -469,7 +491,7 @@ function onBeat(b, x, y) {
   const r = tempo.push(b.t);
   lastBeatAt = now(); beats.push(b.t); flashes.push({ x, y, t: lastBeatAt });
   if (!r.accepted) return;
-  follower.beat(b.t, r.bpm);
+  follower.beat(b.t, r.bpm, r.next);
   if (!playing) { // come in so the music's next beat lands on the next bounce
     const st = follower.start(now() + lead(), grid, au.currentTime || 0);
     curRate = Core.clamp(st.rate, MIN_RATE, MAX_RATE);
