@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Conduct the music</title>
-<meta name="claude:search" content="A browser app for conducting a piece of music with your hand. The camera follows your hand, each bounce of a conducting stroke counts as a beat, and the recording leans faster or slower so its own beats land on your bounces, keeping its pitch. Shows the live tempo, your beats beside the music's beats and your hand's path over the video, with a finger or mouse mode as well. Like a virtual baton or conductor simulator.">
+<meta name="claude:search" content="A browser app for conducting a piece of music with your hand. The camera follows your conducting movement while ignoring your face, each bounce of a conducting stroke counts as a beat, and the recording leans faster or slower so its own beats land on your bounces, keeping its pitch. Shows the live tempo, your beats beside the music's beats and your hand's path over the video, with a finger or mouse mode as well. Like a virtual baton or conductor simulator.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;650&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
@@ -70,7 +70,7 @@ footer{padding:0 16px 28px;color:var(--soft);font-size:14px}
   <div id="stage">
     <video id="video" playsinline muted></video>
     <canvas id="ov"></canvas>
-    <div id="hint"><div><b>Ready when you are</b>Press Start camera, raise one hand, and conduct with an up and down beat. Each bounce at the bottom of a stroke is a beat.</div></div>
+    <div id="hint"><div><b>Ready when you are</b>Press Start camera and conduct with an up and down beat. Each bounce at the bottom of a stroke is a beat. The camera follows what moves and ignores your face.</div></div>
     <div id="readout"><div id="bpm">--<small>BPM</small></div><div id="rate">Recording at 1.00×</div></div>
     <div id="mstate">Music waiting</div>
   </div>
@@ -85,6 +85,10 @@ footer{padding:0 16px 28px;color:var(--soft);font-size:14px}
       <button id="startCam" class="primary">Start camera</button>
       <button id="startFinger">Use finger or mouse</button>
       <button id="stop" hidden>Stop</button>
+    </div>
+    <div class="row" role="radiogroup" aria-label="What the camera follows">
+      <label><input type="radio" name="follow" id="followMotion" checked> Follow any movement</label>
+      <label><input type="radio" name="follow" id="followHand"> Follow my hand's shape</label>
     </div>
     <div class="row">
       <button id="rewind">Back to the start</button>
@@ -124,7 +128,7 @@ footer{padding:0 16px 28px;color:var(--soft);font-size:14px}
   <section>
     <h2>How to conduct</h2>
     <ol>
-      <li>Keep one hand in view, palm toward the camera.</li>
+      <li>Keep your conducting hand in view, below or beside your face. Movement around your face is ignored, so nodding along is fine.</li>
       <li>Move it down and bounce back up, once per beat. Bigger strokes are easier to read.</li>
       <li>Speed up, slow down or push a beat early, and the music leans to land on your next bounce, like a player following a conductor.</li>
       <li>Hold still for a few seconds and the music pauses. Start beating to bring it back.</li>
@@ -227,6 +231,60 @@ const Core = (() => {
       this.pending = null;
       return this.accept(dt);
     }
+  }
+
+  // Follows whatever moves in a small grey picture of the camera, leaving out a masked box (the face).
+  // Returns the centre of the movement, 0..1 across and down, or null when too little moves.
+  class MotionTracker {
+    constructor(o = {}) { this.minShare = o.minShare ?? 0.004; this.floor = o.floor ?? 14; this.top = o.top ?? 0.35; this.weak = o.weak ?? 0.45; this.prev = null; this.shares = []; }
+    reset() { this.prev = null; this.shares = []; }
+    push(gray, w, h, mask) {
+      const N = w * h;
+      if (!this.prev || this.prev.length !== N) { this.prev = gray.slice(); return null; }
+      const d = new Uint8Array(N), hist = new Uint32Array(256);
+      for (let i = 0; i < N; i++) { const v = Math.abs(gray[i] - this.prev[i]); d[i] = v; hist[v]++; }
+      this.prev.set(gray);
+      let acc = 0, med = 0; for (; med < 255; med++) { acc += hist[med]; if (acc >= N / 2) break; }
+      const thr = Math.max(this.floor, med * 3 + 6);
+      const mx0 = mask ? mask.x0 * w : -1, mx1 = mask ? mask.x1 * w : -1, my0 = mask ? mask.y0 * h : -1, my1 = mask ? mask.y1 * h : -1;
+      // Rows of movement, top to bottom. A conducting hand is the top end of a moving arm,
+      // so follow the upper part of the movement rather than its middle, which the forearm drags down.
+      const rowW = new Float64Array(h), rowX = new Float64Array(h);
+      let sw = 0, cnt = 0;
+      for (let y = 0; y < h; y++) {
+        const inY = y >= my0 && y <= my1;
+        for (let x = 0; x < w; x++) {
+          const v = d[y * w + x]; if (v <= thr) continue;
+          if (inY && x >= mx0 && x <= mx1) continue;
+          const wt = v - thr; rowW[y] += wt; rowX[y] += wt * x; sw += wt; cnt++;
+        }
+      }
+      if (cnt < this.minShare * N || sw === 0) return null;
+      // When the hand slows at a turn, only scraps of the arm still move and the centre jumps: skip those frames.
+      const share = cnt / N, hist2 = this.shares; hist2.push(share); if (hist2.length > 16) hist2.shift();
+      const typical = [...hist2].sort((a, b) => a - b)[hist2.length >> 1];
+      if (hist2.length >= 4 && share < this.weak * typical) return null;
+      const want = sw * this.top; let got = 0, sy = 0, sx = 0;
+      for (let y = 0; y < h && got < want; y++) { const take = Math.min(rowW[y], want - got), f = rowW[y] ? take / rowW[y] : 0; got += take; sy += take * y; sx += f * rowX[y]; }
+      return { x: (sx / got + 0.5) / w, y: (sy / got + 0.5) / h, share: cnt / N };
+    }
+  }
+  // Drops one-frame jumps: each point comes out one frame late, as the middle of three, with its own time.
+  class Median3 {
+    constructor() { this.buf = []; }
+    reset() { this.buf = []; }
+    push(t, x, y, gap = 0.25) {
+      const b = this.buf; if (b.length && t - b[b.length - 1].t > gap) b.length = 0;
+      b.push({ t, x, y }); if (b.length > 3) b.shift();
+      if (b.length < 3) return null;
+      const ys = b.map(p => p.y).sort((m, n) => m - n), xs = b.map(p => p.x).sort((m, n) => m - n);
+      return { t: b[1].t, x: xs[1], y: ys[1] };
+    }
+  }
+  // Grows a face box so it also covers hair, ears and chin. Coordinates are 0..1.
+  function faceMask(b, vw, vh) {
+    const x = b.originX / vw, y = b.originY / vh, w = b.width / vw, h = b.height / vh;
+    return { x0: x - 0.35 * w, x1: x + 1.35 * w, y0: y - 0.45 * h, y1: y + 1.3 * h };
   }
 
   // Onset strength of a recording, about 100 frames a second: how much new sound starts in each frame.
@@ -390,7 +448,7 @@ const Core = (() => {
     return out.buffer;
   }
   const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
-  return { BeatDetector, TempoTracker, estimateBPM, onsetEnvelope, tempoFromEnv, trackBeats, makeGrid, regularGrid, Follower, tuneNotes, renderTune, wavBytes, clamp, median };
+  return { BeatDetector, TempoTracker, MotionTracker, Median3, faceMask, estimateBPM, onsetEnvelope, tempoFromEnv, trackBeats, makeGrid, regularGrid, Follower, tuneNotes, renderTune, wavBytes, clamp, median };
 })();
 // CORE END
 if (typeof window === "undefined") { globalThis.Core = Core; } else {
@@ -400,11 +458,14 @@ const stage = $("stage"), video = $("video"), ov = $("ov"), ctx = ov.getContext(
 const MIN_RATE = 0.5, MAX_RATE = 2;
 const TV = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
 const MODEL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
+const FACE_MODEL = "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite";
 const pristine = "<!DOCTYPE html>\n" + document.documentElement.outerHTML;
 
 const au = new Audio();
 au.preload = "auto"; au.preservesPitch = true; au.mozPreservesPitch = true; au.webkitPreservesPitch = true;
 let recBpm = 100, mode = null, stream = null, landmarker = null, running = false;
+let vision = null, files = null, faceFinder = null, follow = "motion", faceBox = null, faceSeen = -1e9;
+const motion = new Core.MotionTracker(), med3 = new Core.Median3();
 let det = new Core.BeatDetector(), tempo = new Core.TempoTracker();
 let curRate = 1, lastRateSet = 0, lastBeatAt = -1e9, playing = false, userFile = null;
 const beats = [], trail = [], flashes = [];
@@ -545,6 +606,11 @@ function draw(t) {
     ctx.strokeStyle = `rgba(255,255,255,${0.85 * (1 - age)})`; ctx.lineWidth = Math.max(1, W / 140 * (1 - age));
     ctx.beginPath(); ctx.moveTo(a.x * W, a.y * H); ctx.lineTo(b.x * W, b.y * H); ctx.stroke();
   }
+  if (mode === "camera" && follow === "motion" && faceBox) { // show the ignored area
+    ctx.setLineDash([W / 60, W / 90]); ctx.strokeStyle = "rgba(255,255,255,.45)"; ctx.lineWidth = Math.max(1, W / 300);
+    ctx.strokeRect((1 - faceBox.x1) * W, faceBox.y0 * H, (faceBox.x1 - faceBox.x0) * W, (faceBox.y1 - faceBox.y0) * H); ctx.setLineDash([]);
+    ctx.fillStyle = "rgba(255,255,255,.6)"; ctx.font = `${Math.round(W / 45)}px Inter, sans-serif`; ctx.fillText("ignored", (1 - faceBox.x1) * W + 6, faceBox.y0 * H + W / 35);
+  }
   const last = trail[trail.length - 1];
   if (last) { ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(last.x * W, last.y * H, W / 70, 0, 7); ctx.fill(); }
   while (flashes.length && t - flashes[0].t > 0.5) flashes.shift();
@@ -593,36 +659,66 @@ $("startCam").onclick = async () => {
   }
   video.srcObject = stream; await video.play().catch(() => {});
   if (video.videoWidth) stage.style.aspectRatio = video.videoWidth + "/" + video.videoHeight;
-  status("Loading hand tracking…");
+  const useHand = $("followHand").checked;
+  status(useHand ? "Loading hand tracking…" : "Loading face finding, so your face is ignored…");
   try {
-    if (!landmarker) {
-      const vision = await import(TV + "/vision_bundle.mjs");
-      const files = await vision.FilesetResolver.forVisionTasks(TV + "/wasm");
-      const make = delegate => vision.HandLandmarker.createFromOptions(files, { baseOptions: { modelAssetPath: MODEL, delegate }, runningMode: "VIDEO", numHands: 1, minHandDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
+    if (!vision) { vision = await import(TV + "/vision_bundle.mjs"); files = await vision.FilesetResolver.forVisionTasks(TV + "/wasm"); }
+    if (useHand && !landmarker) {
+      const make = delegate => vision.HandLandmarker.createFromOptions(files, { baseOptions: { modelAssetPath: MODEL, delegate }, runningMode: "VIDEO", numHands: 1, minHandDetectionConfidence: 0.4, minTrackingConfidence: 0.4 });
       landmarker = await make("GPU").catch(() => make("CPU"));
     }
+    if (!useHand && !faceFinder) {
+      const make = delegate => vision.FaceDetector.createFromOptions(files, { baseOptions: { modelAssetPath: FACE_MODEL, delegate }, runningMode: "VIDEO", minDetectionConfidence: 0.5 });
+      faceFinder = await make("GPU").catch(() => make("CPU")).catch(() => null);
+    }
   } catch (err) {
-    status("Hand tracking couldn't load. It needs an internet connection the first time. You can conduct with your finger or mouse instead.", true);
-    stopAll(); return;
+    if (useHand) { status("Hand tracking couldn't load. It needs an internet connection the first time. Try Follow any movement, or your finger or mouse.", true); stopAll(); return; }
   }
-  $("hint").hidden = true; status("Raise one hand and start beating.");
+  follow = useHand ? "hand" : "motion"; motion.reset(); med3.reset(); faceBox = null; faceSeen = -1e9;
+  $("hint").hidden = true;
+  status(follow === "hand" ? "Raise one hand and start beating." : faceFinder ? "Start beating. Movement around your face is ignored." : "Start beating. Face finding didn't load, so keep your head still.", !faceFinder && follow === "motion");
   begin("camera"); camLoop();
 };
-let lastTs = 0, seen = 0;
+let lastTs = 0, seen = 0, frameNo = 0;
+const mc = document.createElement("canvas"), mctx = mc.getContext("2d", { willReadFrequently: true });
+function grayFrame() { // a small grey copy of the camera picture
+  const vw = video.videoWidth || 640, vh = video.videoHeight || 480, w = 96, h = Math.max(24, Math.round(96 * vh / vw));
+  if (mc.width !== w || mc.height !== h) { mc.width = w; mc.height = h; }
+  mctx.drawImage(video, 0, 0, w, h);
+  const px = mctx.getImageData(0, 0, w, h).data, g = new Uint8Array(w * h);
+  for (let i = 0, j = 0; j < g.length; i += 4, j++) g[j] = (px[i] * 77 + px[i + 1] * 150 + px[i + 2] * 29) >> 8;
+  return { g, w, h, vw, vh };
+}
 function camLoop() {
   if (mode !== "camera" || !stream) return;
   const step = () => {
     if (mode !== "camera") return;
     if (video.readyState >= 2) {
-      const ts = Math.max(lastTs + 1, performance.now()); lastTs = ts;
-      const res = landmarker.detectForVideo(video, ts), lm = res.landmarks && res.landmarks[0];
-      if (lm) {
-        seen = ts;
-        const ids = [0, 5, 9, 13, 17]; let x = 0, y = 0; for (const i of ids) { x += lm[i].x; y += lm[i].y; } x /= 5; y /= 5;
-        const ar = (video.videoWidth || 4) / (video.videoHeight || 3);
-        const scale = Math.hypot((lm[9].x - lm[0].x) * ar, lm[9].y - lm[0].y);
-        feed(ts / 1000, 1 - x, y, Math.max(0.05, scale));
-      } else if (ts - seen > 1500 && running) mstate(playing ? "Playing" : "Can't see a hand");
+      const ts = Math.max(lastTs + 1, performance.now()); lastTs = ts; frameNo++;
+      if (follow === "hand") {
+        const res = landmarker.detectForVideo(video, ts), lm = res.landmarks && res.landmarks[0];
+        if (lm) {
+          seen = ts;
+          const ids = [0, 5, 9, 13, 17]; let x = 0, y = 0; for (const i of ids) { x += lm[i].x; y += lm[i].y; } x /= 5; y /= 5;
+          const ar = (video.videoWidth || 4) / (video.videoHeight || 3);
+          const scale = Math.hypot((lm[9].x - lm[0].x) * ar, lm[9].y - lm[0].y);
+          feed(ts / 1000, 1 - x, y, Math.max(0.05, scale));
+        } else if (ts - seen > 1500 && running) mstate(playing ? "Playing" : "Can't see a hand");
+      } else {
+        const fr = grayFrame();
+        if (faceFinder && frameNo % 4 === 0) {
+          const det = faceFinder.detectForVideo(video, ts).detections || [];
+          if (det.length) { // the biggest face is yours
+            const big = det.reduce((a, b) => (b.boundingBox.width > a.boundingBox.width ? b : a));
+            faceBox = Core.faceMask(big.boundingBox, fr.vw, fr.vh); faceSeen = ts;
+          } else if (ts - faceSeen > 2000) faceBox = null;
+        }
+        const m = motion.push(fr.g, fr.w, fr.h, faceBox);
+        const p = m && med3.push(ts / 1000, 1 - m.x, m.y);
+        if (m) seen = ts;
+        if (p) feed(p.t - 0.02, p.x, p.y, 0.1); // movement between two frames happened about half a frame earlier
+        else if (ts - seen > 2500 && running && !playing) mstate("Waiting for movement");
+      }
     }
     if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(step); else requestAnimationFrame(step);
   };
