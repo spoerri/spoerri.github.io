@@ -88,6 +88,7 @@ footer{padding:0 16px 28px;color:var(--soft);font-size:14px}
       <button id="startSensor">Wave the phone</button>
       <button id="startFinger">Use finger or mouse</button>
       <button id="stop" hidden>Stop</button>
+      <button id="copyMotion" hidden>Copy motion data</button>
     </div>
     <div class="row" role="radiogroup" aria-label="How you beat time">
       <label><input type="radio" name="style" id="stylePattern" checked> Conducting pattern</label>
@@ -461,8 +462,8 @@ const Core = (() => {
   // and each beat is where the phone slows and changes direction (the corners of the pattern), as with the camera.
   // Gravity tells which way is up, so the direction of each stroke can number the beats.
   class SensorBeats {
-    constructor(o = {}) { this.leak = o.leak ?? 1.5; this.dip = o.dip ?? 0.55; this.turnCos = Math.cos((o.turnDeg ?? 55) * Math.PI / 180); this.vmin = o.vmin ?? 0.12; this.minInterval = o.minInterval ?? 0.18; this.tau = o.tau ?? 0.015; this.lag = o.lag ?? 0.035; this.reset(); }
-    reset() { this.q = null; this.world = false; this.speed = 0; this.t = null; this.g = null; this.a = [0, 0, 0]; this.v = [0, 0, 0]; this.peak = 0; this.dir = null; this.min = Infinity; this.minT = 0; this.last = -1e9; this.cov = [1e-4, 0, 0, 1e-4, 0, 1e-4]; this.axis = null; }
+    constructor(o = {}) { this.leak = o.leak ?? 1.5; this.dip = o.dip ?? 0.55; this.turnCos = Math.cos((o.turnDeg ?? 55) * Math.PI / 180); this.vmin = o.vmin ?? 0.12; this.minInterval = o.minInterval ?? 0.18; this.tau = o.tau ?? 0.015; this.lag = o.lag ?? 0.035; this.method = o.method ?? "jolt"; this.merge = o.merge ?? 0.22; this.floor = o.floor ?? 2.5; this.rel = o.rel ?? 0.4; this.reset(); }
+    reset() { this.beatTimes = []; this.held = null; this.heights = []; this.inPeak = false; this.rearmed = true; this.pk = null; this.force = 0; this.q = null; this.world = false; this.speed = 0; this.t = null; this.g = null; this.a = [0, 0, 0]; this.v = [0, 0, 0]; this.peak = 0; this.dir = null; this.min = Infinity; this.minT = 0; this.last = -1e9; this.cov = [1e-4, 0, 0, 1e-4, 0, 1e-4]; this.axis = null; }
     push(t, acc, inc, rr) {
       const dt = this.t === null ? 0.016 : Math.min(0.1, Math.max(0.001, t - this.t)); this.t = t;
       if (inc) { if (!this.g) this.g = [...inc]; const k = 1 - Math.exp(-dt / 2); for (let i = 0; i < 3; i++) this.g[i] += k * (inc[i] - this.g[i]); }
@@ -484,6 +485,7 @@ const Core = (() => {
       const ka = 1 - Math.exp(-dt / this.tau), keep = Math.exp(-dt / this.leak);
       for (let i = 0; i < 3; i++) { this.a[i] += ka * (lin[i] - this.a[i]); this.v[i] = (this.v[i] + this.a[i] * dt) * keep; }
       const sp = Math.hypot(...this.v); this.speed = sp;
+      if (this.method === "jolt") return this.jolt(t);
       let beat = null;
       if (sp > this.vmin) {
         const u = this.v.map(x => x / sp);
@@ -499,8 +501,37 @@ const Core = (() => {
       if (sp < this.min) { this.min = sp; this.minT = t; }
       return beat;
     }
+    // Each beat is a sharp jolt: the hand stops one stroke and starts the next. Find the peaks in how hard the phone
+    // is being pushed, with a threshold that adapts to how hard you conduct.
+    jolt(t) {
+      const m = Math.hypot(...this.a); this.force = m;
+      const typical = this.heights.length ? median(this.heights) : 0, thr = Math.max(this.floor, this.rel * typical);
+      // a corner can give two bumps close together (stopping, then starting off), so a peak waits a moment
+      // and gives way to a bigger one that comes soon after; and beats can't come much faster than the recent beats
+      const gaps = this.beatTimes.slice(1).map((x, i) => x - this.beatTimes[i]), minGap = Math.max(this.minInterval, gaps.length >= 2 ? 0.5 * median(gaps) : 0);
+      let out = null;
+      if (this.held && t - this.held.t > this.merge) {
+        if (this.held.t - this.last >= minGap) {
+          this.last = this.held.t; this.beatTimes.push(this.held.t); if (this.beatTimes.length > 6) this.beatTimes.shift();
+          this.heights.push(this.held.m); if (this.heights.length > 8) this.heights.shift();
+          out = this.stroke(this.held.t, norm(this.held.v.map(x => -x)), true);
+        }
+        this.held = null;
+      }
+      if (!this.inPeak) {
+        if (m > thr && this.rearmed) { this.inPeak = true; this.pk = { m, t, v: [...this.a] }; }
+        if (m < thr * 0.7) this.rearmed = true;
+      } else {
+        if (m > this.pk.m) this.pk = { m, t, v: [...this.a] };
+        if (m < this.pk.m * 0.55 || t - this.pk.t > 0.12) {
+          this.inPeak = false; this.rearmed = false;
+          if (!this.held || this.pk.m > this.held.m) this.held = this.pk;
+        }
+      }
+      return out;
+    }
     // The stroke that led into the beat, as seen from the front: side to side, and up/down (y grows downward, as on screen).
-    stroke(t, s) {
+    stroke(t, s, isJolt) {
       const gl = this.g ? Math.hypot(...this.g) || 1 : 1, up = this.world ? [0, 0, 1] : this.g ? this.g.map(x => x / gl) : [0, 1, 0];
       const vert = s[0] * up[0] + s[1] * up[1] + s[2] * up[2], hz = s.map((x, i) => x - vert * up[i]);
       const c = this.cov, d = 0.85;
@@ -509,9 +540,12 @@ const Core = (() => {
       for (let it = 0; it < 10; it++) { const nx = c[0] * ax[0] + c[1] * ax[1] + c[2] * ax[2], ny = c[1] * ax[0] + c[3] * ax[1] + c[4] * ax[2], nz = c[2] * ax[0] + c[4] * ax[1] + c[5] * ax[2], l = Math.hypot(nx, ny, nz) || 1; ax = [nx / l, ny / l, nz / l]; }
       if (this.axis && ax[0] * this.axis[0] + ax[1] * this.axis[1] + ax[2] * this.axis[2] < 0) ax = ax.map(x => -x); // keep its sign steady
       this.axis = ax;
-      return { t, dx: hz[0] * ax[0] + hz[1] * ax[1] + hz[2] * ax[2], dy: -vert };
+      return { t, dx: hz[0] * ax[0] + hz[1] * ax[1] + hz[2] * ax[2], dy: -vert, jolt: !!isJolt };
     }
   }
+
+  // What a jolt looks like at each corner, turned around: the stroke going in minus the stroke coming out.
+  function joltPattern(M) { const T = PATTERNS[M] || PATTERNS[4]; return T.map((v, k) => { const o = T[(k + 1) % T.length]; return norm([v[0] - o[0], v[1] - o[1]]); }); }
 
   // Time signature of a recording from which beats are loudest: returns 2, 3 or 4 and the first downbeat.
   function estimateMeter({ on, fps }, beats, force = null) {
@@ -693,7 +727,7 @@ const Core = (() => {
     return out.buffer;
   }
   const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
-  return { BeatDetector, TempoTracker, SensorBeats, MotionBlobs, TurnDetector, Candidates, fitPattern, PATTERNS, PATTERN_POINTS, estimateMeter, Median3, estimateBPM, onsetEnvelope, tempoFromEnv, trackBeats, makeGrid, regularGrid, Follower, tuneNotes, renderTune, wavBytes, clamp, median };
+  return { BeatDetector, TempoTracker, SensorBeats, joltPattern, MotionBlobs, TurnDetector, Candidates, fitPattern, PATTERNS, PATTERN_POINTS, estimateMeter, Median3, estimateBPM, onsetEnvelope, tempoFromEnv, trackBeats, makeGrid, regularGrid, Follower, tuneNotes, renderTune, wavBytes, clamp, median };
 })();
 // CORE END
 if (typeof window === "undefined") { globalThis.Core = Core; } else {
@@ -1003,7 +1037,7 @@ function camLoop() {
 }
 
 // ----- conducting with the phone itself, through its motion sensor -----
-const sensor = new Core.SensorBeats(), sensorStrokes = [], sensorLog = [];
+const sensor = new Core.SensorBeats(), sensorStrokes = [], sensorLog = [], rawMotion = [];
 let sensorInfo = null, sensorBeatCount = 0;
 let motionSeen = 0;
 function onMotion(e) {
@@ -1015,6 +1049,9 @@ function onMotion(e) {
   const R = e.rotationRate, rr = R && R.alpha !== null && R.alpha !== undefined ? { alpha: R.alpha, beta: R.beta, gamma: R.gamma } : null;
   const t = now(), b = sensor.push(t, acc, inc, rr);
   sensorLog.push(t); while (sensorLog.length && t - sensorLog[0] > 1) sensorLog.shift();
+  const r2 = x => x === null || x === undefined ? null : Math.round(x * 100) / 100;
+  rawMotion.push([Math.round(t * 1000), ...(acc || [null, null, null]).map(r2), ...(inc || [null, null, null]).map(r2), ...(rr ? [rr.alpha, rr.beta, rr.gamma] : [null, null, null]).map(r2)]);
+  while (rawMotion.length && t * 1000 - rawMotion[0][0] > 10000) rawMotion.shift();
   sensorInfo = { rate: sensorLog.length, speed: sensor.speed, gyro: !!rr, acc: !!acc };
   if (!b) return;
   sensorBeatCount++;
@@ -1023,7 +1060,7 @@ function onMotion(e) {
   let num = null;
   if (cands.style === "pattern") {
     sensorStrokes.push([b.dx, b.dy]); if (sensorStrokes.length > 2 * M) sensorStrokes.shift();
-    const f = Core.fitPattern(sensorStrokes, M);
+    const f = Core.fitPattern(sensorStrokes, M, b.jolt ? Core.joltPattern(M) : undefined);
     if (sensorStrokes.length > M && f.fit >= 0.5) num = f.num;
   }
   onBeat(b, 0.5 + 0.18 * Math.max(-1, Math.min(1, b.dx * 2)), 0.45 + 0.18 * Math.max(-1, Math.min(1, b.dy * 2)), num);
@@ -1037,7 +1074,8 @@ $("startSensor").onclick = async () => {
     try { answer = await DeviceMotionEvent.requestPermission(); } catch (e) {}
     if (answer !== "granted") { status(window.self !== window.top ? "The motion sensor can't be used inside the Claude viewer. Open the page on its web address instead." : "Motion access was turned down. Close and reopen the page in Safari to be asked again.", true); return; }
   }
-  sensor.reset(); sensorStrokes.length = 0; motionSeen = 0; sensorBeatCount = 0; sensorInfo = null;
+  sensor.reset(); sensorStrokes.length = 0; motionSeen = 0; sensorBeatCount = 0; sensorInfo = null; rawMotion.length = 0;
+  $("copyMotion").hidden = false;
   window.addEventListener("devicemotion", onMotion);
   stage.style.aspectRatio = "";
   $("hint").hidden = false;
@@ -1045,6 +1083,12 @@ $("startSensor").onclick = async () => {
   status("Hold the phone like a baton and start conducting.");
   begin("sensor");
   setTimeout(() => { if (mode === "sensor" && motionSeen < 5) { status(window.self !== window.top ? "The motion sensor can't be used inside the Claude viewer. Open the page on its web address instead." : "No motion readings came from this device. Try the camera, or your finger.", true); stopAll(); } }, 1500);
+};
+
+// The last 10 seconds of raw readings, to paste to Claude if the beats aren't found.
+$("copyMotion").onclick = () => {
+  const text = "conductor motion data v1: ms, acceleration x y z, with gravity x y z, rotation alpha beta gamma\n" + rawMotion.map(r => r.join(",")).join("\n");
+  navigator.clipboard.writeText(text).then(() => status(`Copied ${rawMotion.length} readings. Paste them to Claude.`), () => status("Couldn't copy here.", true));
 };
 
 $("startFinger").onclick = () => {
