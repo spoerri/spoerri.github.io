@@ -848,13 +848,25 @@ $("file").addEventListener("change", async e => {
     $("tempoNote").textContent = "I couldn't read the sound to find its beats. Type its beats per minute above.";
   }
 });
-au.addEventListener("ended", () => { playing = false; au.currentTime = 0; follower.reset(); mstate("Finished"); status("The recording finished. Conduct again to start over."); });
+au.addEventListener("ended", () => { if (unlocking) return; playing = false; au.currentTime = 0; follower.reset(); mstate("Finished"); status("The recording finished. Conduct again to start over."); });
 
-function unlockAudio() { // the first play has to come from a press, so start and pause straight away
-  au.muted = true;
-  const p = au.play();
-  const done = () => { if (!playing) au.pause(); au.muted = false; };
-  if (p && p.then) p.then(done, done); else done();
+// iPhones only let a page start sound later on if the same player has already played aloud after a press.
+// A muted start doesn't count, and without the camera running nothing else lets the music start on a beat.
+// So on the first press, play a moment of silence out loud, then put the music back.
+const SILENCE = URL.createObjectURL(new Blob([Core.wavBytes(new Float32Array(2205), 22050)], { type: "audio/wav" }));
+let audioUnlocked = false, unlocking = false;
+function unlockAudio() {
+  if (audioUnlocked || unlocking || playing) return;
+  const src = au.src, pos = au.currentTime || 0, loop = au.loop;
+  unlocking = true; au.muted = false; au.loop = false; au.src = SILENCE;
+  let p; try { p = au.play(); } catch (e) { p = null; }
+  const done = ok => {
+    au.pause(); au.src = src; au.loop = loop;
+    const back = () => { try { au.currentTime = pos; } catch (e) {} };
+    if (pos > 0) au.addEventListener("loadedmetadata", back, { once: true });
+    unlocking = false; if (ok) audioUnlocked = true;
+  };
+  if (p && p.then) p.then(() => done(true), () => done(false)); else done(true);
 }
 function stopMusic() { au.pause(); playing = false; follower.reset(); mstate("Music waiting"); }
 // How much earlier than the detected bounce the music should aim, to make up for camera and speaker delay.
@@ -882,7 +894,7 @@ function onBeat(b, x, y, num) {
       if (!playing) return;
       mstate("Playing");
       const p = au.play();
-      if (p && p.catch) p.catch(() => { playing = false; status("The browser blocked playback. Press Start again to allow sound.", true); });
+      if (p && p.catch) p.catch(() => { playing = false; audioUnlocked = false; status("The browser blocked the sound. Press the start button again to allow it.", true); });
     };
     if (st.delay > 0.01) setTimeout(go, st.delay * 1000); else go();
   }
@@ -994,8 +1006,8 @@ $("stop").onclick = stopAll;
 $("rewind").onclick = () => { au.currentTime = 0; status("Back at the start."); };
 
 $("startCam").onclick = async () => {
-  unlockAudio();
   if (mode) stopAll();
+  unlockAudio();
   status("Asking for the camera…");
   try {
     if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error("no camera API"), { name: "NotSupportedError" });
@@ -1088,8 +1100,8 @@ function onMotion(e) {
   onBeat(b, 0.5 + 0.18 * Math.max(-1, Math.min(1, b.dx * 2)), 0.45 + 0.18 * Math.max(-1, Math.min(1, b.dy * 2)), num);
 }
 $("startSensor").onclick = async () => {
-  unlockAudio();
   if (mode) stopAll();
+  unlockAudio();
   if (typeof DeviceMotionEvent === "undefined") { status("This browser doesn't share the phone's motion sensor. Try the camera, or your finger.", true); return; }
   if (typeof DeviceMotionEvent.requestPermission === "function") { // iPhone and iPad ask first
     let answer = "denied";
@@ -1114,8 +1126,8 @@ $("copyMotion").onclick = () => {
 };
 
 $("startFinger").onclick = () => {
-  unlockAudio();
   if (mode) stopAll();
+  unlockAudio();
   stage.style.aspectRatio = "";
   $("hint").hidden = false;
   $("hint").firstElementChild.innerHTML = cands.style === "pattern" ? "<b>Conduct here</b>Trace the pattern shown in the corner with your finger or the mouse, with a small stop at each corner." : "<b>Conduct here</b>Drag your finger, or move the mouse, down and back up in this box once per beat.";
