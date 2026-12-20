@@ -391,7 +391,7 @@ const Core = (() => {
 
   // Follows every moving thing at once, works out which one is beating time in the pattern, and passes on its beats.
   class Candidates {
-    constructor(o = {}) { this.style = o.style ?? "pattern"; this.meter = o.meter ?? 4; this.maxTracks = o.maxTracks ?? 6; this.join = o.join ?? 0.2; this.window = o.window ?? 5; this.minScore = o.minScore ?? 0.004; this.minFit = o.minFit ?? 0.6; this.minWorst = o.minWorst ?? 0.35; this.minAmp = o.minAmp ?? 0.06; this.reset(); }
+    constructor(o = {}) { this.style = o.style ?? "pattern"; this.meter = o.meter ?? 4; this.maxTracks = o.maxTracks ?? 6; this.join = o.join ?? 0.2; this.window = o.window ?? 5; this.minScore = o.minScore ?? 0.004; this.minFit = o.minFit ?? 0.6; this.minWorst = o.minWorst ?? 0.35; this.minAmp = o.minAmp ?? 0.06; this.looseAmp = o.looseAmp ?? 0.15; this.looseReg = o.looseReg ?? 0.45; this.reset(); }
     reset() { this.tracks = []; this.chosen = null; this.nextId = 1; this.lastEmit = -1e9; }
     detector() { return this.style === "pattern" ? new TurnDetector() : new BeatDetector(); }
     score(tr, now) {
@@ -401,10 +401,16 @@ const Core = (() => {
       const sd = Math.sqrt(gaps.reduce((a, g) => a + (g - mean) ** 2, 0) / gaps.length), reg = clamp(1 - 2 * sd / mean, 0, 1);
       const amp = median(bs.slice(1).map(b => Math.hypot(b.dx, b.dy)));
       let fit = 1;
-      if (this.style === "pattern") { tr.fit = fitPattern(bs.slice(1).map(b => [b.dx, b.dy]), this.meter); fit = tr.fit.fit; if (fit < this.minFit || tr.fit.worst < this.minWorst) return 0; }
-      if (amp < this.minAmp) return 0;
+      tr.loose = false;
+      if (this.style === "pattern") {
+        tr.fit = fitPattern(bs.slice(1).map(b => [b.dx, b.dy]), this.meter); fit = tr.fit.fit;
+        // A hand that moves steadily and widely but doesn't trace the pattern cleanly is still followed, just less eagerly, and its beats aren't numbered.
+        if (fit < this.minFit || tr.fit.worst < this.minWorst) { if (this.reach(tr, now) < this.looseAmp || reg < this.looseReg) return 0; tr.loose = true; fit = 0; }
+      }
+      if (amp < this.minAmp && !tr.loose) return 0;
+      const size = tr.loose ? 0.5 * this.reach(tr, now) : amp;
       const fresh = now - bs[bs.length - 1].t < 2.5 * mean ? 1 : 0.3;
-      return amp * reg * (0.3 + fit) * fresh * Math.min(1, bs.length / 4);
+      return size * reg * (0.3 + fit) * fresh * Math.min(1, bs.length / 4);
     }
     push(t, blobs) {
       // two blobs close together are usually the leading and trailing edge of one moving hand
@@ -437,15 +443,21 @@ const Core = (() => {
         const tr = this.chosen, fresh = switched ? tr.beats.slice(-2) : tr.beats.filter(b => b.t > this.lastEmit);
         for (const b of fresh) {
           let num = null;
-          if (this.style === "pattern" && tr.fit && tr.fit.fit >= 0.5) { const back = tr.beats.length - 1 - tr.beats.indexOf(b); num = (((tr.fit.num - 1 - back) % this.meter) + this.meter) % this.meter + 1; }
+          if (this.style === "pattern" && tr.fit && tr.fit.fit >= 0.5 && !tr.loose) { const back = tr.beats.length - 1 - tr.beats.indexOf(b); num = (((tr.fit.num - 1 - back) % this.meter) + this.meter) % this.meter + 1; }
           out.push({ ...b, num });
         }
         if (fresh.length) this.lastEmit = fresh[fresh.length - 1].t;
       }
       return { beats: out, chosen: this.chosen, tracks: this.tracks, switched };
     }
+    reach(tr, now) { // how far the thing has moved about lately, side to side and up and down
+      const ps = (tr.path || []).filter(p => now - p[0] < 3); if (ps.length < 5) return 0;
+      const xs = ps.map(p => p[1]).sort((a, b) => a - b), ys = ps.map(p => p[2]).sort((a, b) => a - b), q = a => a[Math.floor(0.9 * (a.length - 1))] - a[Math.floor(0.1 * (a.length - 1))];
+      return Math.hypot(q(xs), q(ys));
+    }
     update(tr, t, b) {
       tr.x = b.x; tr.y = b.y; tr.last = t;
+      (tr.path ||= []).push([t, b.x, b.y]); while (tr.path.length && t - tr.path[0][0] > 3) tr.path.shift();
       const p = tr.med.push(t, b.x, b.y); if (!p) return;
       let beat = this.style === "pattern" ? tr.det.push(p.t, p.x, p.y) : tr.det.push(p.t, p.y, 0.1);
       if (beat && this.style !== "pattern") beat = { t: beat.t, x: p.x, y: beat.y, dx: 0, dy: beat.depth };
@@ -1036,6 +1048,16 @@ function draw(t) {
     ctx.fillStyle = "rgba(255,255,255,.35)"; ctx.beginPath(); ctx.arc(tr.x * W, tr.y * H, W / 130, 0, 7); ctx.fill();
   }
   drawPattern(W, H, t);
+  if (mode === "camera" && follow === "motion") { // what the camera is picking up
+    const fs = Math.round(Math.max(12, W / 46)), x = W * 0.03, y = H * 0.07;
+    ctx.fillStyle = "rgba(255,255,255,.9)"; ctx.font = `${fs}px Inter, sans-serif`; ctx.shadowColor = "rgba(0,0,0,.8)"; ctx.shadowBlur = 4;
+    const live = cands.tracks.filter(tr => t - tr.last < 0.3), best = live.reduce((a, b) => (!a || (b.fit?.fit ?? 0) > (a.fit?.fit ?? 0) ? b : a), null);
+    const ch = cands.chosen, lines = [`Camera: ${camFrames.length} frames a second, ${live.length} moving thing${live.length === 1 ? "" : "s"}`];
+    if (ch) lines.push(ch.loose ? "Following a moving thing (not a clear pattern yet)" : `Following the pattern (${Math.round((ch.fit?.fit ?? 0) * 100)}% match)`);
+    else if (cands.style === "pattern") lines.push(best && best.fit ? `Best pattern match so far: ${Math.round(best.fit.fit * 100)}%, needs 60%` : "Looking for a full bar of the pattern…");
+    lines.push(`Beats found: ${camBeatCount}`);
+    lines.forEach((l, i) => ctx.fillText(l, x, y + i * fs * 1.45)); ctx.shadowBlur = 0;
+  }
   if (mode === "sensor") { // what the motion sensor is picking up
     const fs = Math.round(Math.max(13, W / 40)), x = W * 0.04, y = H * 0.62;
     ctx.fillStyle = "rgba(255,255,255,.85)"; ctx.font = `${fs}px Inter, sans-serif`;
@@ -1079,6 +1101,7 @@ function drawCount() {
 function feed(t, pts) {
   const out = cands.push(t, pts);
   if (out.chosen && t - out.chosen.last < 0.05) trail.push({ t, x: out.chosen.x, y: out.chosen.y });
+  if (mode === "camera") camBeatCount += out.beats.length;
   for (const b of out.beats) onBeat(b, b.x, b.y, b.num);
 }
 
@@ -1127,11 +1150,13 @@ $("startCam").onclick = async () => {
     } catch (err) { status("Hand tracking couldn't load. It needs an internet connection the first time. Try following what traces the pattern instead.", true); stopAll(); return; }
   }
   follow = useHand ? "hand" : "motion"; blobs.reset();
+  rawCam.length = 0; camFrames.length = 0; camBeatCount = 0; dataKind = "camera"; $("copyMotion").hidden = useHand;
   $("hint").hidden = true;
   status(cands.style === "pattern" ? `Beat the ${grid.meter}-beat pattern shown in the corner. After a bar, I'll know which moving thing is conducting.` : "Bounce once per beat.");
   begin("camera"); camLoop();
 };
-let lastTs = 0, seen = 0, frameNo = 0;
+let lastTs = 0, seen = 0, frameNo = 0, camBeatCount = 0, dataKind = "sensor";
+const rawCam = [], camFrames = [];
 const mc = document.createElement("canvas"), mctx = mc.getContext("2d", { willReadFrequently: true });
 function grayFrame() { // a small grey copy of the camera picture
   const vw = video.videoWidth || 640, vh = video.videoHeight || 480, w = 96, h = Math.max(24, Math.round(96 * vh / vw));
@@ -1154,6 +1179,10 @@ function camLoop() {
       } else {
         const fr = grayFrame(), found = blobs.push(fr.g, fr.w, fr.h).map(b => ({ ...b, x: 1 - b.x })); // mirrored, as on screen
         if (found.length) seen = ts;
+        camFrames.push(ts); while (camFrames.length && ts - camFrames[0] > 1000) camFrames.shift();
+        const r3 = v => Math.round(v * 1000) / 1000;
+        rawCam.push([Math.round(ts), ...[...found].sort((a, b) => b.area - a.area).slice(0, 5).flatMap(b => [r3(b.x), r3(b.y), r3(b.area)])]);
+        while (rawCam.length && ts - rawCam[0][0] > 10000) rawCam.shift();
         feed(ts / 1000, found);
         if (ts - seen > 2500 && running && !playing) mstate("Waiting for movement");
       }
@@ -1202,7 +1231,7 @@ $("startSensor").onclick = async () => {
     if (answer !== "granted") { status(window.self !== window.top ? "The motion sensor can't be used inside the Claude viewer. Open the page on its web address instead." : "Motion access was turned down. Close and reopen the page in Safari to be asked again.", true); return; }
   }
   sensor.reset(); sensorClock.reset(); sensorStrokes.length = 0; motionSeen = 0; sensorBeatCount = 0; sensorInfo = null; rawMotion.length = 0;
-  $("copyMotion").hidden = false;
+  $("copyMotion").hidden = false; dataKind = "sensor";
   window.addEventListener("devicemotion", onMotion);
   stage.style.aspectRatio = "";
   $("hint").hidden = false;
@@ -1214,6 +1243,11 @@ $("startSensor").onclick = async () => {
 
 // The last 10 seconds of raw readings, to paste to Claude if the beats aren't found.
 $("copyMotion").onclick = () => {
+  if (dataKind === "camera") {
+    const text = "conductor camera data v1: ms, then x y size of each moving thing, biggest first\n" + rawCam.map(r => r.join(",")).join("\n");
+    navigator.clipboard.writeText(text).then(() => status(`Copied ${rawCam.length} frames. Paste them to Claude.`), () => status("Couldn't copy here.", true));
+    return;
+  }
   const text = "conductor motion data v1: ms, acceleration x y z, with gravity x y z, rotation alpha beta gamma\n" + rawMotion.map(r => r.join(",")).join("\n");
   navigator.clipboard.writeText(text).then(() => status(`Copied ${rawMotion.length} readings. Paste them to Claude.`), () => status("Couldn't copy here.", true));
 };
