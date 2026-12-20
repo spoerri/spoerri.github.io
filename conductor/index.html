@@ -737,6 +737,7 @@ const Core = (() => {
     }
     let peak = 0; for (let i = 0; i < len; i++) peak = Math.max(peak, Math.abs(buf[i]));
     for (let i = 0; i < len; i++) buf[i] *= 0.9 / peak;
+    buf.scale = 0.9 / peak; // how much the notes were scaled, so a note-by-note player can match the loudness
     return buf;
   }
   function wavBytes(buf, sr) {
@@ -761,8 +762,76 @@ const TV = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
 const MODEL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
 const pristine = "<!DOCTYPE html>\n" + document.documentElement.outerHTML;
 
-const au = new Audio();
-au.preload = "auto"; au.preservesPitch = true; au.mozPreservesPitch = true; au.webkitPreservesPitch = true;
+const el = new Audio();
+el.preload = "auto"; el.preservesPitch = true; el.mozPreservesPitch = true; el.webkitPreservesPitch = true;
+// The built-in tune is played note by note, so its speed can change smoothly at every moment without touching the pitch.
+// (iPhones cut the sound out when a recording's speed is changed often, which is what a conductor does.)
+let actx = null;
+class SynthPlayer {
+  constructor() { this.supported = !!(window.AudioContext || window.webkitAudioContext); this.duration = 38.4; this.u0 = 0; this.t0 = 0; this.rate = 1; this.paused = true; this.schedU = 0; this.voices = []; this.bufs = new Map(); this.timer = null; this.notes = null; }
+  now() { return actx ? actx.currentTime : performance.now() / 1000; }
+  u() { return this.paused ? this.u0 : this.u0 + (this.now() - this.t0) * this.rate; }
+  get currentTime() { const D = this.duration; return ((this.u() % D) + D) % D; }
+  set currentTime(v) { this.u0 = v; this.t0 = this.now(); this.schedU = v; this.silence(true); }
+  get playbackRate() { return this.rate; }
+  set playbackRate(v) { this.u0 = this.u(); this.t0 = this.now(); this.rate = v; }
+  prepare() {
+    if (this.notes || !actx) return;
+    const { notes } = Core.tuneNotes(), spb = 60 / 100, sr = 22050;
+    this.out = actx.createGain(); this.out.gain.value = 1; this.out.connect(actx.destination);
+    this.gainScale = tuneScale;
+    this.notes = notes.map(n => ({ t: n.b * spb, len: n.len * spb, key: n.m + n.kind, n })).sort((a, b) => a.t - b.t);
+    for (const x of this.notes) if (!this.bufs.has(x.key)) this.bufs.set(x.key, this.render(x.n, sr));
+  }
+  render(nt, sr) { // one note as it would sound held: attack and decay; the release is added when it plays
+    const f = 440 * 2 ** ((nt.m - 69) / 12), decay = nt.kind === "bass" ? 2.2 : nt.kind === "chord" ? 4 : 1.6, secs = nt.kind === "chord" ? 1.2 : 2.6, n = Math.round(secs * sr);
+    const b = actx.createBuffer(1, n, sr), d = b.getChannelData(0);
+    for (let k = 0; k < n; k++) { const t = k / sr, env = Math.min(1, t / 0.006) * Math.exp(-decay * t), w = 2 * Math.PI * f * t;
+      d[k] = nt.v * env * (Math.sin(w) + 0.45 * Math.exp(-3 * t) * Math.sin(2 * w) + 0.22 * Math.exp(-5 * t) * Math.sin(3 * w) + 0.1 * Math.exp(-8 * t) * Math.sin(4 * w)); }
+    return b;
+  }
+  voice(x, when) {
+    const src = actx.createBufferSource(), g = actx.createGain(), rel = when + x.len / this.rate;
+    src.buffer = this.bufs.get(x.key); g.gain.value = this.gainScale; src.connect(g); g.connect(this.out);
+    g.gain.setValueAtTime(this.gainScale, rel); g.gain.setTargetAtTime(0, rel, 1 / 14);
+    src.start(when); src.stop(Math.min(when + src.buffer.duration, rel + 0.5));
+    this.voices.push({ src, g, when }); src.onended = () => { const i = this.voices.findIndex(v => v.src === src); if (i >= 0) this.voices.splice(i, 1); };
+  }
+  silence(futureOnly) {
+    if (!actx) return; const t = actx.currentTime;
+    for (const v of this.voices) { try { if (v.when > t) v.src.stop(); else if (!futureOnly) { v.g.gain.cancelScheduledValues(t); v.g.gain.setTargetAtTime(0, t, 0.02); v.src.stop(t + 0.15); } } catch (e) {} }
+  }
+  schedule() {
+    if (this.paused || !this.notes) return;
+    const D = this.duration, t = this.now(), hU = this.u() + 0.15 * this.rate;
+    for (let c = Math.floor(this.schedU / D); c * D < hU; c++) for (const x of this.notes) {
+      const nu = c * D + x.t; if (nu < this.schedU || nu >= hU) continue;
+      const when = this.t0 + (nu - this.u0) / this.rate; if (when < t - 0.03) continue; // too late for this one
+      this.voice(x, Math.max(when, t));
+    }
+    this.schedU = hU;
+  }
+  play() {
+    if (!actx) return Promise.reject(new Error("no audio"));
+    this.prepare();
+    const go = () => { if (!this.paused) return; this.t0 = this.now(); this.schedU = this.u0; this.paused = false; this.schedule(); clearInterval(this.timer); this.timer = setInterval(() => this.schedule(), 25); };
+    if (actx.state === "running") { go(); return Promise.resolve(); }
+    return actx.resume().then(() => { if (actx.state !== "running") throw new Error("blocked"); go(); });
+  }
+  pause() { if (this.paused) return; this.u0 = this.u(); this.paused = true; clearInterval(this.timer); this.silence(false); }
+}
+const synth = new SynthPlayer();
+let useSynth = false, tuneScale = 1;
+// One player for the rest of the page: the built-in tune plays note by note, your own recording plays as a recording.
+const au = {
+  get p() { return useSynth ? synth : el; },
+  get currentTime() { return this.p.currentTime; }, set currentTime(v) { this.p.currentTime = v; },
+  get playbackRate() { return this.p.playbackRate; }, set playbackRate(v) { this.p.playbackRate = v; },
+  get duration() { return this.p.duration; }, get paused() { return this.p.paused; },
+  play() { return this.p.play(); }, pause() { return this.p.pause(); },
+  get src() { return el.src; }, set src(v) { el.src = v; }, get loop() { return el.loop; }, set loop(v) { el.loop = v; },
+  addEventListener(...a) { el.addEventListener(...a); }
+};
 let recBpm = 100, mode = null, stream = null, landmarker = null, running = false;
 let vision = null, files = null, follow = "motion", lastNum = null;
 const blobs = new Core.MotionBlobs(), cands = new Core.Candidates();
@@ -782,7 +851,8 @@ const musicBeats = [];
 
 function loadDefault() {
   userFile = null; musicEnv = null;
-  const sr = 22050, wav = Core.wavBytes(Core.renderTune(sr, 100), sr);
+  const sr = 22050, tune = Core.renderTune(sr, 100), wav = Core.wavBytes(tune, sr);
+  tuneScale = tune.scale; useSynth = synth.supported;
   au.src = URL.createObjectURL(new Blob([wav], { type: "audio/wav" }));
   au.loop = true; setRecBpm(100);
   $("tempoNote").textContent = "The tune was written at 100 beats per minute, so conducting at 100 plays it at normal speed.";
@@ -823,7 +893,7 @@ $("dbl").onclick = () => setRecBpm(recBpm * 2);
 $("srcDefault").onchange = () => { stopMusic(); loadDefault(); status("Ode to Joy is ready."); };
 $("file").addEventListener("change", async e => {
   const f = e.target.files[0]; if (!f) return;
-  stopMusic(); userFile = f; musicEnv = null; $("srcDefault").checked = false;
+  stopMusic(); userFile = f; musicEnv = null; useSynth = false; $("srcDefault").checked = false;
   au.src = URL.createObjectURL(f); au.loop = false;
   $("fileName").textContent = "Loaded: " + f.name;
   $("tempoNote").textContent = "Finding the beats in the recording…";
@@ -855,15 +925,26 @@ au.addEventListener("ended", () => { if (unlocking) return; playing = false; au.
 // So on the first press, play a moment of silence out loud, then put the music back.
 const SILENCE = URL.createObjectURL(new Blob([Core.wavBytes(new Float32Array(2205), 22050)], { type: "audio/wav" }));
 let audioUnlocked = false, unlocking = false;
+// A silent recording kept playing makes iPhones treat the page as playing music, so the note-by-note sound is heard.
+const keepAlive = new Audio(SILENCE); keepAlive.loop = true;
 function unlockAudio() {
-  if (audioUnlocked || unlocking || playing) return;
-  const src = au.src, pos = au.currentTime || 0, loop = au.loop;
-  unlocking = true; au.muted = false; au.loop = false; au.src = SILENCE;
-  let p; try { p = au.play(); } catch (e) { p = null; }
+  if (synth.supported) { // sound made note by note needs its own start from a press
+    try {
+      if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+      if (navigator.audioSession) navigator.audioSession.type = "playback"; // play even with the ring switch on silent
+      const b = actx.createBuffer(1, 1, 22050), s = actx.createBufferSource(); s.buffer = b; s.connect(actx.destination); s.start(0);
+      if (actx.state !== "running") actx.resume();
+      if (keepAlive.paused) { const k = keepAlive.play(); if (k && k.catch) k.catch(() => {}); }
+    } catch (e) {}
+  }
+  if (audioUnlocked || unlocking || (playing && !useSynth)) return;
+  const src = el.src, pos = el.currentTime || 0, loop = el.loop;
+  unlocking = true; el.muted = false; el.loop = false; el.src = SILENCE;
+  let p; try { p = el.play(); } catch (e) { p = null; }
   const done = ok => {
-    au.pause(); au.src = src; au.loop = loop;
-    const back = () => { try { au.currentTime = pos; } catch (e) {} };
-    if (pos > 0) au.addEventListener("loadedmetadata", back, { once: true });
+    el.pause(); el.src = src; el.loop = loop;
+    const back = () => { try { el.currentTime = pos; } catch (e) {} };
+    if (pos > 0) el.addEventListener("loadedmetadata", back, { once: true });
     unlocking = false; if (ok) audioUnlocked = true;
   };
   if (p && p.then) p.then(() => done(true), () => done(false)); else done(true);
@@ -905,7 +986,8 @@ function tick() {
     const pos = au.currentTime, f = follower.rate(t + lead(), grid, pos);
     lastErr = f.error;
     const want = Core.clamp(f.rate, MIN_RATE, MAX_RATE);
-    if (Math.abs(au.playbackRate - want) > 0.008 && t - lastRateSet > 0.1) { au.playbackRate = want; curRate = want; lastRateSet = t; }
+    // a recording's speed is changed rarely: phones cut the sound out at each change
+    if (useSynth ? Math.abs(au.playbackRate - want) > 0.004 : Math.abs(au.playbackRate - want) > 0.03 && t - lastRateSet > 0.5) { au.playbackRate = want; curRate = want; lastRateSet = t; }
     const ph = grid.phaseOf(pos);
     if (lastPhase !== null && Math.floor(ph) !== Math.floor(lastPhase) && ph > lastPhase) musicBeats.push(t - (ph - Math.floor(ph)) * grid.periodAt(pos) / (au.playbackRate || 1));
     lastPhase = ph;
