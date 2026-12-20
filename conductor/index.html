@@ -85,6 +85,7 @@ footer{padding:0 16px 28px;color:var(--soft);font-size:14px}
     <h2>Conduct</h2>
     <div class="row">
       <button id="startCam" class="primary">Start camera</button>
+      <button id="startSensor">Wave the phone</button>
       <button id="startFinger">Use finger or mouse</button>
       <button id="stop" hidden>Stop</button>
     </div>
@@ -143,6 +144,7 @@ footer{padding:0 16px 28px;color:var(--soft);font-size:14px}
       <li>Make each corner a small stop or bounce, so the camera can tell where the beat is. Bigger strokes are easier to read.</li>
       <li>After about a bar it locks on to whatever is tracing the pattern, your hand, fingertip or a pencil, and ignores other movement like your head.</li>
       <li>The music comes in on your next beat 1 and then leans to keep its beats on yours. Hold still for a few seconds and it pauses.</li>
+      <li>Wave the phone uses the phone's motion sensor instead of the camera: hold it like a baton and beat the same pattern.</li>
     </ol>
   </section>
 </aside>
@@ -365,8 +367,8 @@ const Core = (() => {
   // Where each beat sits in the pattern drawing, for the picture on screen.
   const PATTERN_POINTS = { 2: [[0.5, 1], [0.5, 0]], 3: [[0.3, 1], [1, 0.9], [0.4, 0]], 4: [[0.5, 1], [0, 0.95], [1, 0.95], [0.5, 0]] };
   // How well a run of strokes matches the pattern, and which beat of the bar the last stroke led into.
-  function fitPattern(strokes, M) {
-    const T = PATTERNS[M] || PATTERNS[4], n = strokes.length;
+  function fitPattern(strokes, M, template) {
+    const T = template || PATTERNS[M] || PATTERNS[4], n = strokes.length;
     let best = { fit: -1, worst: -1, num: null, mirror: 1 };
     if (n < 2) return best;
     for (const mirror of [1, -1]) for (let rot = 0; rot < M; rot++) {
@@ -445,6 +447,49 @@ const Core = (() => {
       let beat = this.style === "pattern" ? tr.det.push(p.t, p.x, p.y) : tr.det.push(p.t, p.y, 0.1);
       if (beat && this.style !== "pattern") beat = { t: beat.t, x: p.x, y: beat.y, dx: 0, dy: beat.depth };
       if (beat) { tr.beats.push(beat); while (tr.beats.length && t - tr.beats[0].t > this.window + 1) tr.beats.shift(); }
+    }
+  }
+
+  // Beats from a phone held like a baton. The motion sensor's jolts are added up into the phone's speed,
+  // and each beat is where the phone slows and changes direction (the corners of the pattern), as with the camera.
+  // Gravity tells which way is up, so the direction of each stroke can number the beats.
+  class SensorBeats {
+    constructor(o = {}) { this.leak = o.leak ?? 1.5; this.dip = o.dip ?? 0.55; this.turnCos = Math.cos((o.turnDeg ?? 55) * Math.PI / 180); this.vmin = o.vmin ?? 0.12; this.minInterval = o.minInterval ?? 0.18; this.tau = o.tau ?? 0.015; this.lag = o.lag ?? 0.035; this.reset(); }
+    reset() { this.t = null; this.g = null; this.a = [0, 0, 0]; this.v = [0, 0, 0]; this.peak = 0; this.dir = null; this.min = Infinity; this.minT = 0; this.last = -1e9; this.cov = [1e-4, 0, 0, 1e-4, 0, 1e-4]; this.axis = null; }
+    push(t, acc, inc) {
+      const dt = this.t === null ? 0.016 : Math.min(0.1, Math.max(0.001, t - this.t)); this.t = t;
+      if (inc) { if (!this.g) this.g = [...inc]; const k = 1 - Math.exp(-dt / 2); for (let i = 0; i < 3; i++) this.g[i] += k * (inc[i] - this.g[i]); }
+      const lin = acc || (inc && this.g ? inc.map((v, i) => v - this.g[i]) : null);
+      if (!lin) return null;
+      const ka = 1 - Math.exp(-dt / this.tau), keep = Math.exp(-dt / this.leak);
+      for (let i = 0; i < 3; i++) { this.a[i] += ka * (lin[i] - this.a[i]); this.v[i] = (this.v[i] + this.a[i] * dt) * keep; }
+      const sp = Math.hypot(...this.v);
+      let beat = null;
+      if (sp > this.vmin) {
+        const u = this.v.map(x => x / sp);
+        if (this.dir && u[0] * this.dir[0] + u[1] * this.dir[1] + u[2] * this.dir[2] < this.turnCos && this.min < this.dip * this.peak && this.minT - this.last >= this.minInterval) {
+          beat = this.stroke(this.minT + this.lag, this.dir); // adding up the jolts with a slow leak runs a little ahead of the real corner
+          this.last = this.minT; this.peak = sp; this.dir = u; this.min = Infinity;
+        } else if (!this.dir || sp >= 0.85 * this.peak) {
+          if (sp > this.peak) { this.peak = sp; this.min = Infinity; }
+          const b = this.dir ? this.dir.map((x, i) => 0.7 * x + 0.3 * u[i]) : u, l = Math.hypot(...b) || 1;
+          this.dir = b.map(x => x / l);
+        }
+      }
+      if (sp < this.min) { this.min = sp; this.minT = t; }
+      return beat;
+    }
+    // The stroke that led into the beat, as seen from the front: side to side, and up/down (y grows downward, as on screen).
+    stroke(t, s) {
+      const gl = this.g ? Math.hypot(...this.g) || 1 : 1, up = this.g ? this.g.map(x => x / gl) : [0, 1, 0];
+      const vert = s[0] * up[0] + s[1] * up[1] + s[2] * up[2], hz = s.map((x, i) => x - vert * up[i]);
+      const c = this.cov, d = 0.85;
+      c[0] = c[0] * d + hz[0] * hz[0]; c[1] = c[1] * d + hz[0] * hz[1]; c[2] = c[2] * d + hz[0] * hz[2]; c[3] = c[3] * d + hz[1] * hz[1]; c[4] = c[4] * d + hz[1] * hz[2]; c[5] = c[5] * d + hz[2] * hz[2];
+      let ax = this.axis || [1, 0.31, 0.17];
+      for (let it = 0; it < 10; it++) { const nx = c[0] * ax[0] + c[1] * ax[1] + c[2] * ax[2], ny = c[1] * ax[0] + c[3] * ax[1] + c[4] * ax[2], nz = c[2] * ax[0] + c[4] * ax[1] + c[5] * ax[2], l = Math.hypot(nx, ny, nz) || 1; ax = [nx / l, ny / l, nz / l]; }
+      if (this.axis && ax[0] * this.axis[0] + ax[1] * this.axis[1] + ax[2] * this.axis[2] < 0) ax = ax.map(x => -x); // keep its sign steady
+      this.axis = ax;
+      return { t, dx: hz[0] * ax[0] + hz[1] * ax[1] + hz[2] * ax[2], dy: -vert };
     }
   }
 
@@ -628,7 +673,7 @@ const Core = (() => {
     return out.buffer;
   }
   const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
-  return { BeatDetector, TempoTracker, MotionBlobs, TurnDetector, Candidates, fitPattern, PATTERNS, PATTERN_POINTS, estimateMeter, Median3, estimateBPM, onsetEnvelope, tempoFromEnv, trackBeats, makeGrid, regularGrid, Follower, tuneNotes, renderTune, wavBytes, clamp, median };
+  return { BeatDetector, TempoTracker, SensorBeats, MotionBlobs, TurnDetector, Candidates, fitPattern, PATTERNS, PATTERN_POINTS, estimateMeter, Median3, estimateBPM, onsetEnvelope, tempoFromEnv, trackBeats, makeGrid, regularGrid, Follower, tuneNotes, renderTune, wavBytes, clamp, median };
 })();
 // CORE END
 if (typeof window === "undefined") { globalThis.Core = Core; } else {
@@ -737,7 +782,7 @@ function unlockAudio() { // the first play has to come from a press, so start an
 }
 function stopMusic() { au.pause(); playing = false; follower.reset(); mstate("Music waiting"); }
 // How much earlier than the detected bounce the music should aim, to make up for camera and speaker delay.
-function lead() { return (mode === "camera" ? 0.06 : 0.02) + (+$("lead").value) / 1000; }
+function lead() { return (mode === "camera" ? 0.06 : mode === "sensor" ? 0.01 : 0.02) + (+$("lead").value) / 1000; }
 $("lead").addEventListener("input", () => {
   const v = +$("lead").value;
   $("leadOut").textContent = v === 0 ? "as detected" : `${Math.abs(v)} ms ${v > 0 ? "earlier" : "later"}`;
@@ -851,13 +896,14 @@ function feed(t, pts) {
 // ----- starting and stopping -----
 function begin(m) {
   mode = m; running = true; cands.reset(); tempo.reset(); trail.length = 0; lastNum = null; drawCount();
-  $("stop").hidden = false; $("startCam").hidden = m === "camera"; $("startFinger").hidden = m === "finger";
+  $("stop").hidden = false; $("startCam").hidden = m === "camera"; $("startFinger").hidden = m === "finger"; $("startSensor").hidden = m === "sensor";
   requestAnimationFrame(tick);
 }
 function stopAll() {
   running = false; mode = null; stopMusic();
   if (stream) { stream.getTracks().forEach(tr => tr.stop()); stream = null; video.srcObject = null; }
-  $("stop").hidden = true; $("startCam").hidden = false; $("startFinger").hidden = false;
+  window.removeEventListener("devicemotion", onMotion);
+  $("stop").hidden = true; $("startCam").hidden = false; $("startFinger").hidden = false; $("startSensor").hidden = false;
   $("hint").hidden = false; ctx.clearRect(0, 0, ov.width, ov.height); status("Stopped.");
 }
 $("stop").onclick = stopAll;
@@ -927,6 +973,46 @@ function camLoop() {
   };
   step();
 }
+
+// ----- conducting with the phone itself, through its motion sensor -----
+const sensor = new Core.SensorBeats(), sensorStrokes = [];
+let motionSeen = 0;
+function onMotion(e) {
+  if (mode !== "sensor") return;
+  const A = e.acceleration, G = e.accelerationIncludingGravity;
+  const acc = A && A.x !== null ? [A.x, A.y, A.z] : null, inc = G && G.x !== null ? [G.x, G.y, G.z] : null;
+  if (!acc && !inc) return;
+  motionSeen++;
+  const t = now(), b = sensor.push(t, acc, inc);
+  if (!b) return;
+  const M = grid.meter || 4;
+  if (cands.style !== "pattern" && b.dy <= 0) return; // one bounce per beat: only the downstrokes count
+  let num = null;
+  if (cands.style === "pattern") {
+    sensorStrokes.push([b.dx, b.dy]); if (sensorStrokes.length > 2 * M) sensorStrokes.shift();
+    const f = Core.fitPattern(sensorStrokes, M);
+    if (sensorStrokes.length > M && f.fit >= 0.5) num = f.num;
+  }
+  onBeat(b, 0.5 + 0.18 * Math.max(-1, Math.min(1, b.dx * 2)), 0.45 + 0.18 * Math.max(-1, Math.min(1, b.dy * 2)), num);
+}
+$("startSensor").onclick = async () => {
+  unlockAudio();
+  if (mode) stopAll();
+  if (typeof DeviceMotionEvent === "undefined") { status("This browser doesn't share the phone's motion sensor. Try the camera, or your finger.", true); return; }
+  if (typeof DeviceMotionEvent.requestPermission === "function") { // iPhone and iPad ask first
+    let answer = "denied";
+    try { answer = await DeviceMotionEvent.requestPermission(); } catch (e) {}
+    if (answer !== "granted") { status(window.self !== window.top ? "The motion sensor can't be used inside the Claude viewer. Open the page on its web address instead." : "Motion access was turned down. Close and reopen the page in Safari to be asked again.", true); return; }
+  }
+  sensor.reset(); sensorStrokes.length = 0; motionSeen = 0;
+  window.addEventListener("devicemotion", onMotion);
+  stage.style.aspectRatio = "";
+  $("hint").hidden = false;
+  $("hint").firstElementChild.innerHTML = cands.style === "pattern" ? "<b>Conduct with the phone</b>Hold the phone like a baton, screen toward you, and beat the pattern shown in the corner. Make each corner a crisp stop." : "<b>Conduct with the phone</b>Hold the phone like a baton and bounce it down and up once per beat.";
+  status("Hold the phone like a baton and start conducting.");
+  begin("sensor");
+  setTimeout(() => { if (mode === "sensor" && motionSeen < 5) { status(window.self !== window.top ? "The motion sensor can't be used inside the Claude viewer. Open the page on its web address instead." : "No motion readings came from this device. Try the camera, or your finger.", true); stopAll(); } }, 1500);
+};
 
 $("startFinger").onclick = () => {
   unlockAudio();
